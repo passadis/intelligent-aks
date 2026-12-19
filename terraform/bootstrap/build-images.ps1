@@ -67,11 +67,15 @@ foreach ($name in $wanted.Keys) {
 if (-not $todo) { return }
 
 Write-Host "build-images: building $($todo.Count) image(s) in $Registry (ACR Tasks, a few minutes each)"
+# az streams the build log; on Windows a redirected stdout is cp1252 and non-ASCII log lines crash it
+$env:PYTHONIOENCODING = 'utf-8'
 $failed = $todo | ForEach-Object -ThrottleLimit $ThrottleLimit -Parallel {
   $img = "$($_.Name):$($_.Tag)"
   Write-Host "  building $img"
-  # the build context is agents/: every image copies shared-contracts and the in-cluster framework
-  $log = az acr build -r $using:Registry -t $img -f $_.Dockerfile $using:agents --only-show-errors 2>&1
+  # the build context is agents/: every image copies shared-contracts and the in-cluster framework.
+  # az acr build resolves a relative --file against the working directory, not the context: run it from agents/
+  Set-Location $using:agents
+  $log = az acr build -r $using:Registry -t $img -f $_.Dockerfile . --only-show-errors 2>&1
   if ($LASTEXITCODE -ne 0) {
     $log | Select-Object -Last 40 | ForEach-Object { Write-Host "  [$img] $_" }
     $img
