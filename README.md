@@ -128,7 +128,9 @@ The Claude deployment's account needs no key: the orchestrator calls it with its
 are idempotent. A region can refuse new AKS clusters or Container Apps environments when it is short of
 capacity (`AKSCapacityHeavyUsage`, `ManagedEnvironmentCapacityHeavyUsageError`): run `azd down --force --purge`,
 pick another region with `azd env set AZURE_LOCATION <region>` and run `azd up` again. You need about
-20 vCPUs of `standardDSv5Family` quota in the region.
+20 vCPUs of `standardDSv5Family` quota in the region. A resource whose creation failed can stay behind in
+`rg-<project>-<env>` without being in the Terraform state; `azd down` then stops with *the Resource Group
+still contains Resources*: delete what it lists (`az resource delete --ids <id>`) and run `azd down` again.
 
 **Remove everything** with `azd down`. The bootstrap resource group (`rg-<project>-shared`: state and App
 Insights) stays for the next `azd up`; delete it with `az group delete -n rg-<project>-shared`.
