@@ -49,7 +49,7 @@ while ((Get-Date) -lt $deadline) {
   Write-Host "  Flux: $state ($(Get-Date -Format HH:mm:ss))"
   Start-Sleep -Seconds 30
 }
-if ($state -ne 'Compliant') {
+if ($state -eq 'Compliant') { Write-Host '  Flux: Compliant' } else {
   Write-Warning "Flux is not compliant yet ($state). It keeps reconciling; check with: az k8s-configuration flux show -g $rg -c $aks -t managedClusters -n cluster-config"
 }
 
