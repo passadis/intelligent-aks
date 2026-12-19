@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: pod-health-agent
+spec:
+  selector:
+    app: pod-health-agent
+  ports:
+    - name: metrics
+      port: 9000
+      targetPort: metrics

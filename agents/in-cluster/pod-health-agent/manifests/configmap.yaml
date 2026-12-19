@@ -1,0 +1,37 @@
+# Thresholds only. No secrets here (Key Vault + CSI for those).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: pod-health-agent-config
+data:
+  WATCHED_NAMESPACES: "web-apps"
+  LOOP_INTERVAL_SECONDS: "30"
+  PROMETHEUS_URL: "http://kps-prometheus.monitoring.svc:9090"
+  # CrashLoopBackOff
+  CRASHLOOP_RESTART_THRESHOLD: "5"
+  CRASHLOOP_ESCALATE_THRESHOLD: "10"
+  MAX_RESTARTS_PER_OWNER_PER_HOUR: "3"
+  # restarts in a window
+  RESTART_WINDOW: "15m"
+  RESTART_WINDOW_THRESHOLD: "3"
+  # OOMKilled
+  OOM_MEMORY_INCREASE_PCT: "25"
+  DEFAULT_MAX_MEMORY: "2Gi"
+  # Pending
+  PENDING_SCALE_SECONDS: "120"
+  PENDING_ESCALATE_SECONDS: "300"
+  # noise control
+  ESCALATION_COOLDOWN_SECONDS: "1800"
+  OBSERVATION_COOLDOWN_SECONDS: "600"
+  # "true" = decide and log, never mutate the cluster
+  AGENT_DRY_RUN: "false"
+  LOG_LEVEL: "INFO"
+  # AgentEvent CRD (inter-agent channel): which events become AgentEvents, how long they are kept
+  AGENT_EVENT_NAMESPACE: "agents"
+  AGENT_EVENT_KINDS: "escalation,action"
+  AGENT_EVENT_TTL_HOURS: "72"
+  # Notifications (Slack / Teams webhooks are files in /mnt/secrets, from Key Vault)
+  NOTIFY_ENABLED: "true"
+  NOTIFY_SECRETS_DIR: "/mnt/secrets"
+  NOTIFY_MIN_SEVERITY: "high" # escalations to other agents; escalations to humans always notify
+  OPS_PORTAL_URL: "https://ops.${DNS_ZONE}" # Approve / Reject buttons and details links

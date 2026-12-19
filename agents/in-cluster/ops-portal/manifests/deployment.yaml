@@ -1,0 +1,146 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ops-portal
+  annotations:
+    agents.io/protected: "true"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ops-portal
+  template:
+    metadata:
+      labels:
+        app: ops-portal
+        app.kubernetes.io/name: ops-portal
+        app.kubernetes.io/part-of: intelligent-aks
+        azure.workload.identity/use: "true"
+    spec:
+      serviceAccountName: ops-portal
+      nodeSelector:
+        role: agent
+      tolerations:
+        - key: role
+          operator: Equal
+          value: agent
+          effect: NoSchedule
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        # Entra ID sign-in; only members of the approvers group get through (--allowed-group,
+        # and the Entra app itself only admits that group). Proxies to the portal on 127.0.0.1.
+        - name: oauth2-proxy
+          image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6
+          args:
+            - --provider=entra-id
+            - --oidc-issuer-url=https://login.microsoftonline.com/${AZURE_TENANT_ID}/v2.0
+            - --client-id=${OPS_PORTAL_CLIENT_ID}
+            - --entra-id-federated-token-auth=true
+            - --allowed-group=${APPROVERS_GROUP_ID}
+            - --email-domain=*
+            - --scope=openid profile email
+            - --redirect-url=https://ops.${DNS_ZONE}/oauth2/callback
+            - --upstream=http://127.0.0.1:8000/
+            - --http-address=0.0.0.0:4180
+            - --reverse-proxy=true
+            - --trusted-proxy-ip=${POD_CIDR}
+            - --cookie-secret-file=/mnt/secrets/ops-portal-cookie-secret
+            - --cookie-secure=true
+            - --cookie-samesite=lax
+            - --cookie-expire=8h
+            - --skip-provider-button=true
+            - --pass-user-headers=true
+            - --silence-ping-logging=true
+            - --upstream-timeout=180s # admin chat (Claude with tools)
+          ports:
+            - name: http
+              containerPort: 4180
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: http
+            periodSeconds: 15
+          livenessProbe:
+            httpGet:
+              path: /ping
+              port: http
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          securityContext:
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: secrets
+              mountPath: /mnt/secrets
+              readOnly: true
+        - name: portal
+          image: ops-portal
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: AGENT_EVENT_NAMESPACE
+              value: agents
+            - name: PORTAL_HOST
+              value: "ops.${DNS_ZONE}"
+            - name: OPS_PORTAL_URL
+              value: "https://ops.${DNS_ZONE}"
+            - name: GRAFANA_URL
+              value: "https://grafana.${DNS_ZONE}"
+            - name: NOTIFY_SECRETS_DIR
+              value: /mnt/secrets
+            # admin chat (Step 18): Claude on Microsoft Foundry with this pod's workload identity
+            # (the ops portal Entra app, Cognitive Services User); empty FOUNDRY_BASE_URL = chat off
+            - name: FOUNDRY_BASE_URL
+              value: "${FOUNDRY_BASE_URL}"
+            - name: FOUNDRY_DEPLOYMENT
+              value: "${FOUNDRY_DEPLOYMENT}"
+            - name: ORCHESTRATOR_URL
+              value: "https://${ORCHESTRATOR_AGENT_APP}.${ACA_DEFAULT_DOMAIN}"
+            - name: PROMETHEUS_URL
+              value: http://kps-prometheus.monitoring:9090
+            - name: CHAT_MAX_CALLS_PER_HOUR
+              value: "60"
+            - name: CHAT_TIMEOUT_SECONDS
+              value: "30"
+          resources:
+            requests:
+              cpu: 20m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 384Mi
+          securityContext:
+            runAsUser: 10001
+            runAsGroup: 10001
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: secrets
+              mountPath: /mnt/secrets
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 32Mi
+        - name: secrets
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: ops-portal-kv

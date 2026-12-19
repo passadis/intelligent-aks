@@ -1,0 +1,68 @@
+# Monitoring layer: kube-prometheus-stack, then the ServiceMonitors that need its CRDs.
+#   namespaces ─> monitoring ─> monitoring-servicemonitors
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: monitoring
+  namespace: flux-system
+spec:
+  interval: 10m
+  path: ./k8s-base/monitoring
+  prune: true
+  wait: true
+  timeout: 20m
+  dependsOn:
+    - name: namespaces
+  sourceRef:
+    kind: GitRepository
+    name: cluster-config
+  postBuild:
+    substitute:
+      CLUSTER_NAME: "${CLUSTER_NAME}"
+      ENVIRONMENT: "${ENVIRONMENT}"
+      DNS_ZONE: "${DNS_ZONE}"
+      AZURE_TENANT_ID: "${AZURE_TENANT_ID}"
+      KEYVAULT_NAME: "${KEYVAULT_NAME}"
+      KUBELET_CLIENT_ID: "${KUBELET_CLIENT_ID}"
+      PROMETHEUS_CLIENT_ID: "${PROMETHEUS_CLIENT_ID}"
+      PROMETHEUS_REMOTE_WRITE_URL: "${PROMETHEUS_REMOTE_WRITE_URL}"
+      GRAFANA_CLIENT_ID: "${GRAFANA_CLIENT_ID}"
+      APPROVERS_GROUP_ID: "${APPROVERS_GROUP_ID}"
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: monitoring-servicemonitors
+  namespace: flux-system
+spec:
+  interval: 10m
+  path: ./k8s-base/monitoring/servicemonitors
+  prune: true
+  dependsOn:
+    - name: monitoring
+  sourceRef:
+    kind: GitRepository
+    name: cluster-config
+  postBuild:
+    substitute:
+      ACA_DEFAULT_DOMAIN: "${ACA_DEFAULT_DOMAIN}"
+      NODE_POOL_AGENT_APP: "${NODE_POOL_AGENT_APP}"
+      SECURITY_AGENT_APP: "${SECURITY_AGENT_APP}"
+      ORCHESTRATOR_AGENT_APP: "${ORCHESTRATOR_AGENT_APP}"
+---
+# Grafana dashboards (dashboards/*.json in the repository root) as ConfigMaps labelled
+# grafana_dashboard; the Grafana sidecar loads them into the "Agents" folder.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: dashboards
+  namespace: flux-system
+spec:
+  interval: 10m
+  path: ./dashboards
+  prune: true
+  dependsOn:
+    - name: monitoring
+  sourceRef:
+    kind: GitRepository
+    name: cluster-config

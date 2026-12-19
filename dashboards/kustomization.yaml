@@ -1,0 +1,23 @@
+# Grafana dashboards as ConfigMaps (Flux Kustomization "dashboards", k8s-base/flux-system/monitoring.yaml).
+# The kube-prometheus-stack Grafana sidecar loads every ConfigMap labelled grafana_dashboard=1;
+# the grafana_folder annotation puts them in the "Intelligent AKS" folder.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: monitoring
+generatorOptions:
+  disableNameSuffixHash: true
+  labels:
+    grafana_dashboard: "1"
+    app.kubernetes.io/part-of: intelligent-aks
+  annotations:
+    grafana_folder: Intelligent AKS
+configMapGenerator:
+  - name: dashboard-cluster-overview
+    files:
+      - cluster-overview.json
+  - name: dashboard-agent-activity
+    files:
+      - agent-activity.json
+  - name: dashboard-remediation-log
+    files:
+      - remediation-log.json

@@ -1,0 +1,49 @@
+# Business workloads (web-apps namespace): AKS Store Demo.
+#   namespaces, ingress, cert-manager-issuers ─> web-apps
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: web-apps
+  namespace: flux-system
+spec:
+  interval: 10m
+  path: ./k8s-base/web-apps
+  prune: true
+  wait: true
+  timeout: 15m
+  dependsOn:
+    - name: namespaces
+    - name: ingress
+    - name: cert-manager-issuers
+  sourceRef:
+    kind: GitRepository
+    name: cluster-config
+  postBuild:
+    substitute:
+      DNS_ZONE: "${DNS_ZONE}"
+      AZURE_TENANT_ID: "${AZURE_TENANT_ID}"
+      KEYVAULT_NAME: "${KEYVAULT_NAME}"
+      KUBELET_CLIENT_ID: "${KUBELET_CLIENT_ID}"
+      ADMIN_ALLOWED_CIDRS: ${ADMIN_ALLOWED_CIDRS} # Terraform supplies it pre-quoted: '["1.2.3.4/32"]'
+  # Runtime fields the agents own. Git provides the initial values; after an agent changes one,
+  # Flux keeps the in-cluster value instead of reverting it (spec.ignore "Adopt"). To push a new
+  # value from Git for one of these fields, see docs/operations.md#agent-owned-fields.
+  # Deploy blocks: after an automatic rollback the Deployment Agent sets
+  # kustomize.toolkit.fluxcd.io/reconcile=disabled on that Deployment, so Flux stops applying Git
+  # to it until a human approves unblocking in the ops portal (the agent then removes it).
+  ignore:
+    # replicas: Scaling Agent - except protected workloads and scaling-strategy "off"
+    # (the load generators' replicas stay Git-owned: they are the data-flow on/off switch)
+    - paths: ["/spec/replicas"]
+      target:
+        kind: Deployment
+        annotationSelector: "agents.io/scaling-strategy!=off,agents.io/protected!=true"
+    # container resources: Pod Health Agent (OOM) and Scaling Agent (memory) - single-container apps
+    - paths: ["/spec/template/spec/containers/0/resources"]
+      target:
+        kind: Deployment
+        annotationSelector: "agents.io/protected!=true"
+    # HPA bounds: Scaling Agent adjusts the HPA instead of replicas
+    - paths: ["/spec/minReplicas", "/spec/maxReplicas"]
+      target:
+        kind: HorizontalPodAutoscaler

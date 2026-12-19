@@ -1,0 +1,34 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/Azure/azure-dev/main/schemas/v1.0/azure.yaml.json
+#
+# Azure Developer CLI: `azd up` deploys the whole platform (infrastructure with Terraform, then Flux
+# installs everything in k8s-base/ from this Git repository). See README.md "Deploying".
+#
+#   preprovision : collects the settings (prompts for the DNS zone), creates the Terraform state storage
+#                  and App Insights (terraform/bootstrap/bootstrap-state.ps1)
+#   provision    : terraform apply (terraform/, variables from main.tfvars.json + the azd environment);
+#                  the first apply also seeds Key Vault and builds the Container Apps agents' images
+#   postprovision: builds the in-cluster agents' images, stores the webhook URLs, waits for Flux and
+#                  prints the URLs
+name: intelligent-aks
+metadata:
+  template: intelligent-aks@1.0.0
+
+infra:
+  provider: terraform
+  path: terraform
+
+hooks:
+  preprovision:
+    shell: pwsh
+    run: ./terraform/bootstrap/azd-preprovision.ps1
+    interactive: true
+    continueOnError: false
+  postprovision:
+    shell: pwsh
+    run: ./terraform/bootstrap/azd-postprovision.ps1
+    interactive: true
+    continueOnError: false
+  postdown:
+    shell: pwsh
+    run: ./terraform/bootstrap/azd-postdown.ps1
+    continueOnError: true

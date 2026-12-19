@@ -1,0 +1,139 @@
+# Nightly retention for the store's orders (DocumentDB, orderdb.orders): delete orders older than
+# RETENTION_DAYS. AKS Store Demo orders carry no timestamp field; the creation time is in their
+# ObjectId _id, so the cutoff is an ObjectId built from (now - RETENTION_DAYS) and the default _id
+# index is used. Orders are deleted in batches of BATCH_SIZE, whatever their status.
+#
+# Image: the DocumentDB image already running in this namespace (it ships mongosh), so no extra
+# image or dependency. Credentials: read by the script from the Key Vault files the CSI driver
+# mounts. They never appear in env vars or on the command line.
+# The script uses no dollar-brace template literals: Flux postBuild substitution would rewrite them.
+#
+# Run now:  kubectl -n web-apps create job --from=cronjob/order-cleanup order-cleanup-manual
+# Dry run:  set DRY_RUN to "true" below (counts what would be deleted, deletes nothing).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: order-cleanup
+  namespace: web-apps
+data:
+  RETENTION_DAYS: "30"
+  BATCH_SIZE: "5000"
+  DRY_RUN: "false"
+  cleanup.js: |
+    const fs = require("fs");
+    const env = process.env;
+    const days = Number(env.RETENTION_DAYS || "30");
+    const batch = Number(env.BATCH_SIZE || "5000");
+    const dryRun = String(env.DRY_RUN || "false").toLowerCase() === "true";
+    if (!Number.isFinite(days) || days < 1) throw new Error("RETENTION_DAYS must be >= 1, got " + env.RETENTION_DAYS);
+    if (!Number.isInteger(batch) || batch < 1) throw new Error("BATCH_SIZE must be a positive integer, got " + env.BATCH_SIZE);
+
+    const secret = (name) => fs.readFileSync("/mnt/kv-secrets/" + name, "utf8").trim();
+    const user = encodeURIComponent(secret("store-db-username"));
+    const pass = encodeURIComponent(secret("store-db-password"));
+    const conn = connect("mongodb://" + user + ":" + pass +
+      "@documentdb:10260/?tls=true&tlsAllowInvalidCertificates=true&authMechanism=SCRAM-SHA-256");
+    const orders = conn.getSiblingDB("orderdb").orders;
+
+    const cutoffDate = new Date(Date.now() - days * 86400 * 1000);
+    const cutoff = ObjectId.createFromTime(Math.floor(cutoffDate.getTime() / 1000));
+    const filter = { _id: { $lt: cutoff } };
+    const total = orders.countDocuments();
+    const old = orders.countDocuments(filter);
+    print("order-cleanup: " + total + " orders, " + old + " older than " + days + " days (before " +
+          cutoffDate.toISOString() + ")" + (dryRun ? " - dry run, nothing deleted" : ""));
+
+    let deleted = 0;
+    while (!dryRun) {
+      const ids = orders.find(filter, { _id: 1 }).sort({ _id: 1 }).limit(batch).toArray().map((d) => d._id);
+      if (ids.length === 0) break;
+      deleted += orders.deleteMany({ _id: { $in: ids } }).deletedCount;
+    }
+    if (!dryRun) print("order-cleanup: deleted " + deleted + " orders, " + orders.countDocuments() + " remain");
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: order-cleanup
+  namespace: web-apps
+  labels:
+    app: order-cleanup
+spec:
+  schedule: "30 2 * * *"
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 1800
+      ttlSecondsAfterFinished: 604800 # keep a week of runs for their logs
+      template:
+        metadata:
+          labels:
+            app: order-cleanup
+        spec:
+          restartPolicy: Never
+          enableServiceLinks: false
+          automountServiceAccountToken: false
+          nodeSelector:
+            role: workload
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: cleanup
+              image: ghcr.io/documentdb/documentdb/documentdb-local:pg17-0.112.0 # same as data.yaml
+              command: ["mongosh", "--quiet", "--nodb", "--norc", "/config/cleanup.js"]
+              env:
+                - name: HOME # mongosh writes its log under $HOME/.mongodb
+                  value: /tmp
+                - name: RETENTION_DAYS
+                  valueFrom:
+                    configMapKeyRef: { name: order-cleanup, key: RETENTION_DAYS }
+                - name: BATCH_SIZE
+                  valueFrom:
+                    configMapKeyRef: { name: order-cleanup, key: BATCH_SIZE }
+                - name: DRY_RUN
+                  valueFrom:
+                    configMapKeyRef: { name: order-cleanup, key: DRY_RUN }
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  memory: 512Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: script
+                  mountPath: /config
+                  readOnly: true
+                - name: kv-secrets
+                  mountPath: /mnt/kv-secrets
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: script
+              configMap:
+                name: order-cleanup
+                items:
+                  - key: cleanup.js
+                    path: cleanup.js
+            - name: kv-secrets
+              csi:
+                driver: secrets-store.csi.k8s.io
+                readOnly: true
+                volumeAttributes:
+                  secretProviderClass: store-kv
+            - name: tmp
+              emptyDir: {}

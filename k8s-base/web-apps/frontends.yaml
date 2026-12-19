@@ -1,0 +1,203 @@
+# Front ends (Vue apps served by nginx, proxying /api to the backend services).
+# admin.<zone> is served by the IP-restricted VirtualServer in admin.yaml.
+# store-front has an HPA => the Scaling Agent adjusts the HPA's min/max, never replicas.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: store-front
+  namespace: web-apps
+  labels:
+    app: store-front
+  annotations:
+    agents.io/min-replicas: "2"
+    agents.io/max-replicas: "10"
+    agents.io/auto-rollback: "true"
+    agents.io/scaling-strategy: "aggressive"
+    agents.io/owner-channel: "#store-team"
+spec:
+  # no 'replicas': owned by the HPA
+  selector:
+    matchLabels:
+      app: store-front
+  template:
+    metadata:
+      labels:
+        app: store-front
+    spec:
+      nodeSelector:
+        role: workload
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: store-front
+      containers:
+        - name: store-front
+          image: ghcr.io/azure-samples/aks-store-demo/store-front:2.2.0
+          ports:
+            - containerPort: 8080
+              name: http
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            failureThreshold: 10
+            periodSeconds: 3
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            periodSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            periodSeconds: 10
+            failureThreshold: 5
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: store-front
+  namespace: web-apps
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: store-front
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: store-front
+  namespace: web-apps
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: store-front
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: store-front
+  namespace: web-apps
+spec:
+  selector:
+    app: store-front
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: store-admin
+  namespace: web-apps
+  labels:
+    app: store-admin
+  annotations:
+    agents.io/min-replicas: "1"
+    agents.io/max-replicas: "3"
+    agents.io/auto-rollback: "true"
+    agents.io/scaling-strategy: "conservative"
+    agents.io/owner-channel: "#store-team"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: store-admin
+  template:
+    metadata:
+      labels:
+        app: store-admin
+    spec:
+      nodeSelector:
+        role: workload
+      containers:
+        - name: store-admin
+          image: ghcr.io/azure-samples/aks-store-demo/store-admin:2.2.0
+          ports:
+            - containerPort: 8081
+              name: http
+          resources:
+            requests:
+              cpu: 25m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8081
+            failureThreshold: 10
+            periodSeconds: 3
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8081
+            periodSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8081
+            periodSeconds: 10
+            failureThreshold: 5
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: store-admin
+  namespace: web-apps
+spec:
+  selector:
+    app: store-admin
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8081
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: store
+  namespace: web-apps
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+spec:
+  ingressClassName: nginx
+  tls:
+    - secretName: store-tls
+      hosts:
+        - "store.${DNS_ZONE}"
+  rules:
+    - host: "store.${DNS_ZONE}"
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: store-front
+                port:
+                  number: 80

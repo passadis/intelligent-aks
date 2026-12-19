@@ -1,0 +1,60 @@
+# Scrape targets for platform components. Kept out of the component HelmReleases so
+# ingress / cert-manager don't depend on the Prometheus Operator CRDs at install time.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: nginx-ingress
+  namespace: monitoring
+spec:
+  namespaceSelector:
+    matchNames: ["ingress"]
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: nginx-ingress
+      service: nginx-ingress-prometheus-service
+  endpoints:
+    - port: prometheus
+      interval: 30s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: cert-manager
+  namespace: monitoring
+spec:
+  namespaceSelector:
+    matchNames: ["cert-manager"]
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: cert-manager
+      app.kubernetes.io/component: controller
+  endpoints:
+    - port: http-metrics
+      interval: 60s
+---
+# Out-of-cluster agents (Azure Container Apps, internal environment in the AKS VNet):
+# node-pool, security and orchestrator agents expose /metrics on their VNet-only ingress
+# (https://<app>.<environment domain>, private DNS zone). The `agent_app` label names the app.
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: ScrapeConfig
+metadata:
+  name: out-of-cluster-agents
+  namespace: monitoring
+spec:
+  scheme: HTTPS
+  metricsPath: /metrics
+  scrapeInterval: 60s
+  scrapeTimeout: 20s
+  staticConfigs:
+    - labels:
+        agent_app: node-pool-agent
+      targets: ["${NODE_POOL_AGENT_APP}.${ACA_DEFAULT_DOMAIN}"]
+    - labels:
+        agent_app: security-agent
+      targets: ["${SECURITY_AGENT_APP}.${ACA_DEFAULT_DOMAIN}"]
+    - labels:
+        agent_app: orchestrator-agent
+      targets: ["${ORCHESTRATOR_AGENT_APP}.${ACA_DEFAULT_DOMAIN}"]
+  relabelings:
+    - targetLabel: job
+      replacement: out-of-cluster-agents

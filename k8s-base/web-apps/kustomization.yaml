@@ -1,0 +1,17 @@
+# AKS Store Demo (github.com/Azure-Samples/aks-store-demo, prebuilt images v2.2.0),
+# hardened for this platform: Key Vault credentials, persistent storage, realistic
+# requests, ingress + TLS instead of public LoadBalancers, agents.io/* annotations.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: aks-store-demo
+    includeSelectors: false
+resources:
+  - secretproviderclass.yaml
+  - data.yaml
+  - services.yaml
+  - frontends.yaml
+  - admin.yaml
+  - load-generators.yaml
+  - order-cleanup.yaml

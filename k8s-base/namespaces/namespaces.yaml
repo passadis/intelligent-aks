@@ -1,0 +1,58 @@
+# Pod Security Admission levels per namespace:
+#   web-apps   baseline   (business workloads; stateful sample app runs some images as root)
+#   agents     restricted (our own Python agents: non-root, read-only rootfs, no capabilities)
+#   ingress    baseline   (NGINX needs NET_BIND_SERVICE)
+#   monitoring privileged (node-exporter needs hostNetwork / hostPID)
+#   cert-manager restricted
+#   e2e        restricted (integration-test runner Jobs, Step 19; the test workloads run in web-apps)
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: web-apps
+  labels:
+    app.kubernetes.io/part-of: intelligent-aks
+    agents.io/watched: "true"
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: agents
+  labels:
+    app.kubernetes.io/part-of: intelligent-aks
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+  labels:
+    app.kubernetes.io/part-of: intelligent-aks
+    pod-security.kubernetes.io/enforce: privileged
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ingress
+  labels:
+    app.kubernetes.io/part-of: intelligent-aks
+    pod-security.kubernetes.io/enforce: baseline
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cert-manager
+  labels:
+    app.kubernetes.io/part-of: intelligent-aks
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: e2e
+  labels:
+    app.kubernetes.io/part-of: intelligent-aks
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted

@@ -1,0 +1,41 @@
+# Thresholds only. No secrets here (Key Vault + CSI for those).
+# Applies to Deployments annotated agents.io/auto-rollback: "true" in WATCHED_NAMESPACES.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: deployment-agent-config
+data:
+  WATCHED_NAMESPACES: "web-apps" # kopf also needs --namespace=<ns> (Dockerfile) and RBAC there
+  LOOP_INTERVAL_SECONDS: "15" # evaluation of monitored rollouts; detection is event-driven
+  PROMETHEUS_URL: "http://kps-prometheus.monitoring.svc:9090"
+  # App Insights request telemetry for Deployments annotated agents.io/appinsights-role
+  APPINSIGHTS_APP_ID: "${APPINSIGHTS_APP_ID}"
+  # monitoring window
+  MONITOR_SECONDS: "300"
+  MAX_MONITOR_SECONDS: "1800"
+  # rollback rules
+  STUCK_SECONDS: "180"
+  CRASHLOOP_FRACTION: "0.5"
+  ERROR_RATE_INCREASE: "0.5" # +50% vs the pre-deploy baseline
+  ERROR_RATE_FLOOR: "0.02"
+  LATENCY_INCREASE: "1.0" # p99 +100% vs the pre-deploy baseline
+  LATENCY_MIN_INCREASE_MS: "50"
+  MIN_REQUESTS: "20"
+  BASELINE_WINDOW: "30m"
+  # after a rollback deploys stay blocked; re-ask for approval this often while they are
+  UNBLOCK_REQUEST_INTERVAL_SECONDS: "14400"
+  # noise control
+  ESCALATION_COOLDOWN_SECONDS: "1800"
+  OBSERVATION_COOLDOWN_SECONDS: "600"
+  # "true" = decide and log, never mutate the cluster
+  AGENT_DRY_RUN: "false"
+  LOG_LEVEL: "INFO"
+  # AgentEvent CRD (inter-agent channel): which events become AgentEvents, how long they are kept
+  AGENT_EVENT_NAMESPACE: "agents"
+  AGENT_EVENT_KINDS: "escalation,action"
+  AGENT_EVENT_TTL_HOURS: "72"
+  # Notifications (Slack / Teams webhooks are files in /mnt/secrets, from Key Vault)
+  NOTIFY_ENABLED: "true"
+  NOTIFY_SECRETS_DIR: "/mnt/secrets"
+  NOTIFY_MIN_SEVERITY: "high" # escalations to other agents; escalations to humans always notify
+  OPS_PORTAL_URL: "https://ops.${DNS_ZONE}" # Approve / Reject buttons and details links

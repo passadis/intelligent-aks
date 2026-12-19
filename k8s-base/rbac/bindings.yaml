@@ -1,0 +1,207 @@
+# ---------------------------------------------------------------------------
+# Read access: cluster-wide for every in-cluster agent
+# ---------------------------------------------------------------------------
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: agent-reader
+  labels:
+    app.kubernetes.io/part-of: intelligent-aks
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: agent-reader
+subjects:
+  - kind: ServiceAccount
+    name: pod-health-agent
+    namespace: agents
+  - kind: ServiceAccount
+    name: scaling-agent
+    namespace: agents
+  - kind: ServiceAccount
+    name: deployment-agent
+    namespace: agents
+---
+# ---------------------------------------------------------------------------
+# Write access: only inside the watched namespace (web-apps).
+# Add a RoleBinding like this one for every additional namespace agents manage.
+# ---------------------------------------------------------------------------
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: agent-writer
+  namespace: web-apps
+  labels:
+    app.kubernetes.io/part-of: intelligent-aks
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: agent-writer
+subjects:
+  - kind: ServiceAccount
+    name: pod-health-agent
+    namespace: agents
+  - kind: ServiceAccount
+    name: scaling-agent
+    namespace: agents
+  - kind: ServiceAccount
+    name: deployment-agent
+    namespace: agents
+  # Orchestrator Agent (Step 18): runs LLM plans that passed the guardrails or a human's approval
+  # (Entra ID token of its managed identity; the same least-privilege role as the in-cluster agents)
+  - kind: User
+    apiGroup: rbac.authorization.k8s.io
+    name: "${ORCHESTRATOR_AGENT_PRINCIPAL_ID}"
+---
+# ---------------------------------------------------------------------------
+# Node maintenance (cordon / drain): Pod Health Agent only
+# ---------------------------------------------------------------------------
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: agent-node-maintainer
+  labels:
+    app.kubernetes.io/part-of: intelligent-aks
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: agent-node-maintainer
+subjects:
+  - kind: ServiceAccount
+    name: pod-health-agent
+    namespace: agents
+---
+# ---------------------------------------------------------------------------
+# AgentEvents (inter-agent channel): every in-cluster agent, `agents` namespace only
+# ---------------------------------------------------------------------------
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: agent-events
+  namespace: agents
+  labels:
+    app.kubernetes.io/part-of: intelligent-aks
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: agent-events
+subjects:
+  - kind: ServiceAccount
+    name: pod-health-agent
+    namespace: agents
+  - kind: ServiceAccount
+    name: scaling-agent
+    namespace: agents
+  - kind: ServiceAccount
+    name: deployment-agent
+    namespace: agents
+---
+# ---------------------------------------------------------------------------
+# Ops portal: approval decisions on AgentEvents (agents namespace only)
+# ---------------------------------------------------------------------------
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ops-portal
+  namespace: agents
+  labels:
+    app.kubernetes.io/part-of: intelligent-aks
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: ops-portal
+subjects:
+  - kind: ServiceAccount
+    name: ops-portal
+    namespace: agents
+---
+# Ops portal admin chat (Step 18): Claude's read-only tools (pods, nodes, events, deployments, HPAs)
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: ops-portal-reader
+  labels:
+    app.kubernetes.io/part-of: intelligent-aks
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: agent-reader
+subjects:
+  - kind: ServiceAccount
+    name: ops-portal
+    namespace: agents
+---
+# ---------------------------------------------------------------------------
+# Deployment Agent: kopf watches its handlers' resources in every namespace it
+# runs for (agents + web-apps), AgentEvents included - read-only in web-apps.
+# ---------------------------------------------------------------------------
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: deployment-agent-agentevents-view
+  namespace: web-apps
+  labels:
+    app.kubernetes.io/part-of: intelligent-aks
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: agentevents-view
+subjects:
+  - kind: ServiceAccount
+    name: deployment-agent
+    namespace: agents
+
+---
+# ---------------------------------------------------------------------------
+# Out-of-cluster agents (Azure Container Apps) authenticate to the API server with their
+# user-assigned managed identity (Entra ID token). AKS names such a client by the identity's
+# object (principal) ID, set by Terraform as a Flux variable.
+# ---------------------------------------------------------------------------
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: node-pool-agent-infra
+  labels:
+    app.kubernetes.io/part-of: intelligent-aks
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: agent-infra
+subjects:
+  - kind: User
+    apiGroup: rbac.authorization.k8s.io
+    name: "${NODE_POOL_AGENT_PRINCIPAL_ID}" # node-pool-agent managed identity
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: security-agent-infra
+  labels:
+    app.kubernetes.io/part-of: intelligent-aks
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: agent-infra
+subjects:
+  - kind: User
+    apiGroup: rbac.authorization.k8s.io
+    name: "${SECURITY_AGENT_PRINCIPAL_ID}" # security-agent managed identity
+---
+# Orchestrator Agent (Azure Container Apps, Step 15): correlates every agent's AgentEvents (read, status
+# patch, create DecisionEvents / escalations) and cordons hotspot nodes. Entra ID token of its managed
+# identity; the subject is the identity's object ID (Terraform output orchestrator_agent_principal_id).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: orchestrator-agent-infra
+  labels:
+    app.kubernetes.io/part-of: intelligent-aks
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: agent-infra
+subjects:
+  - kind: User
+    apiGroup: rbac.authorization.k8s.io
+    name: "${ORCHESTRATOR_AGENT_PRINCIPAL_ID}" # orchestrator-agent managed identity

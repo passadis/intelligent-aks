@@ -1,0 +1,48 @@
+# Thresholds only. No secrets here (Key Vault + CSI for those).
+# Per-app profile via agents.io/scaling-strategy: conservative (default) | aggressive | off.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: scaling-agent-config
+data:
+  WATCHED_NAMESPACES: "web-apps"
+  LOOP_INTERVAL_SECONDS: "60"
+  PROMETHEUS_URL: "http://kps-prometheus.monitoring.svc:9090"
+  # CPU, conservative/default profile (utilisation = usage / requests)
+  CPU_HIGH: "0.75"
+  CPU_HIGH_WINDOW: "5m"
+  CPU_LOW: "0.25"
+  CPU_LOW_WINDOW: "15m"
+  SCALE_UP_FACTOR: "0.3"
+  # aggressive profile
+  AGGRESSIVE_CPU_HIGH: "0.65"
+  AGGRESSIVE_SCALE_UP_FACTOR: "0.5"
+  AGGRESSIVE_CPU_LOW_WINDOW: "30m"
+  AGGRESSIVE_SPIKE_FACTOR: "2"
+  # HPA flapping: > N replica changes in the window -> pin minReplicas
+  FLAPPING_CHANGES: "4"
+  FLAPPING_WINDOW: "10m"
+  HPA_RELAX_SECONDS: "1800"
+  # memory: working set / request
+  MEMORY_HIGH: "0.85"
+  MEMORY_INCREASE_PCT: "15"
+  DEFAULT_MAX_MEMORY: "2Gi"
+  # ingress request-rate spikes vs the last hour
+  SPIKE_FACTOR: "3"
+  SPIKE_MIN_RPS: "1"
+  BASELINE_WINDOW: "1h"
+  # noise control
+  ESCALATION_COOLDOWN_SECONDS: "1800"
+  OBSERVATION_COOLDOWN_SECONDS: "600"
+  # "true" = decide and log, never mutate the cluster
+  AGENT_DRY_RUN: "false"
+  LOG_LEVEL: "INFO"
+  # AgentEvent CRD (inter-agent channel): which events become AgentEvents, how long they are kept
+  AGENT_EVENT_NAMESPACE: "agents"
+  AGENT_EVENT_KINDS: "escalation,action"
+  AGENT_EVENT_TTL_HOURS: "72"
+  # Notifications (Slack / Teams webhooks are files in /mnt/secrets, from Key Vault)
+  NOTIFY_ENABLED: "true"
+  NOTIFY_SECRETS_DIR: "/mnt/secrets"
+  NOTIFY_MIN_SEVERITY: "high" # escalations to other agents; escalations to humans always notify
+  OPS_PORTAL_URL: "https://ops.${DNS_ZONE}" # Approve / Reject buttons and details links

@@ -1,0 +1,8 @@
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: nginx-stable
+  namespace: ingress
+spec:
+  interval: 12h
+  url: https://helm.nginx.com/stable

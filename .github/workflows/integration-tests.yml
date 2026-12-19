@@ -1,0 +1,129 @@
+# Integration tests (Step 19), on demand: run the agent scenarios against the live dev cluster.
+#   kill pods, inject OOM, deploy a broken image, overload with traffic (+ a platform preflight)
+# The scenarios run in the cluster as parallel Jobs (agents/integration-tests/run.sh) and take ~20-25 min.
+# Cluster access: `az aks command invoke` as the GitHub OIDC identity, no kubeconfig. Its Kubernetes rights are
+# a custom Azure role scoped to namespace e2e (Jobs, ConfigMaps, pod logs; terraform/main.tf `e2e_runner`).
+# The agents respond for real: Slack/Teams messages are prefixed [E2E], and approval requests about
+# e2e-* workloads stay pending until the 1-hour auto-reject. Nobody needs to answer them.
+name: integration-tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: integration-tests image tag in ACR
+        required: false
+        default: latest
+      scenarios:
+        description: "Space separated, empty = all (platform kill_pods oom broken_image overload)"
+        required: false
+        default: ""
+      keep:
+        description: Keep the e2e workloads after the run (debugging)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: integration-tests
+  cancel-in-progress: false
+
+env:
+  # repository variables AKS_RESOURCE_GROUP / AKS_CLUSTER for other deployments (azd: rg-<project>-<env>)
+  RESOURCE_GROUP: ${{ vars.AKS_RESOURCE_GROUP || 'rg-smartaks-dev' }}
+  CLUSTER: ${{ vars.AKS_CLUSTER || 'aks-smartaks-dev' }}
+
+jobs:
+  e2e:
+    name: scenarios
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    defaults:
+      run:
+        working-directory: agents/integration-tests
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: helper
+        run: |
+          # invoke <run.sh arguments...>: runs run.sh in the cluster, prints its output, returns its exit code
+          cat > "$RUNNER_TEMP/invoke.sh" <<'EOF'
+          # (INVOKE_ENV="NAME=value" invoke ... sets an environment variable for run.sh)
+          invoke() {
+            local out code
+            out=$(az aks command invoke -g "$RESOURCE_GROUP" -n "$CLUSTER" --file run.sh \
+                    --command "${INVOKE_ENV:-} bash run.sh $*" -o json --query "{logs:logs,exit:exitCode}") || return 1
+            jq -r '.logs // ""' <<<"$out"
+            code=$(jq -r '.exit // 1' <<<"$out")
+            return "$code"
+          }
+          EOF
+
+      - name: start
+        id: start
+        env:
+          TAG: ${{ inputs.tag }}
+          SCENARIOS: ${{ inputs.scenarios }}
+          KEEP: ${{ inputs.keep && '1' || '0' }}
+        run: |
+          source "$RUNNER_TEMP/invoke.sh"
+          [[ "$TAG" =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "::error::invalid tag"; exit 1; }
+          [[ "$SCENARIOS" =~ ^[a-z_\ ]*$ ]] || { echo "::error::invalid scenarios"; exit 1; }
+          out=$(INVOKE_ENV="E2E_KEEP=$KEEP" invoke start "$TAG" $SCENARIOS) || { echo "$out"; exit 1; }
+          echo "$out"
+          run_id=$(sed -n 's/^RUN_ID=//p' <<<"$out")
+          [[ -n "$run_id" ]] || { echo "::error::no run id"; exit 1; }
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+
+      - name: wait for the scenarios
+        id: wait
+        env:
+          RUN_ID: ${{ steps.start.outputs.run_id }}
+        run: |
+          source "$RUNNER_TEMP/invoke.sh"
+          deadline=$((SECONDS + 60 * 60))
+          while [[ $SECONDS -lt $deadline ]]; do
+            sleep 120
+            rc=0
+            out=$(invoke status "$RUN_ID") || rc=$?
+            echo "$out" | grep -v '^STATE=' || true
+            [[ $rc -eq 2 ]] || { echo "state=$(sed -n 's/^STATE=//p' <<<"$out")" >> "$GITHUB_OUTPUT"; exit 0; }
+          done
+          echo "state=timeout" >> "$GITHUB_OUTPUT"
+
+      - name: test output
+        if: always() && steps.start.outputs.run_id != ''
+        env:
+          RUN_ID: ${{ steps.start.outputs.run_id }}
+        run: |
+          source "$RUNNER_TEMP/invoke.sh"
+          invoke logs "$RUN_ID" | tee "$RUNNER_TEMP/e2e.log" || true
+          {
+            echo "### Integration tests, run $RUN_ID: ${{ steps.wait.outputs.state || 'unknown' }}"
+            echo '```'
+            grep -E '^(PASSED|FAILED|ERROR|SKIPPED) |^=+ .* (passed|failed|error)' "$RUNNER_TEMP/e2e.log" || echo "no pytest summary"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: cleanup
+        if: always() && steps.start.outputs.run_id != '' && !inputs.keep
+        env:
+          RUN_ID: ${{ steps.start.outputs.run_id }}
+        run: |
+          source "$RUNNER_TEMP/invoke.sh"
+          invoke cleanup "$RUN_ID" || true
+
+      - name: result
+        if: always() && steps.start.outputs.run_id != ''
+        run: |
+          state="${{ steps.wait.outputs.state }}"
+          [[ "$state" == passed ]] || { echo "::error::integration tests $state"; exit 1; }

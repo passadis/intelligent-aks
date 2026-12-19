@@ -1,0 +1,135 @@
+{% extends "base.html" %}
+{% from "_macros.html" import event_type, when, resource %}
+{% block title %}{{ event.name }}{% endblock %}
+{% block crumbs %}<div class="crumbs"><a href="/">Overview</a> / <a href="/#timeline">Agent timeline</a> / {{ event.spec.eventType or "event" }}</div>{% endblock %}
+{% block heading %}{{ event.spec.eventType|capitalize }} from {{ event.spec.sourceAgent }}
+  {% if event.spec.eventType == "escalation" %}{% set label, cls = event.status_label %}<span class="badge {{ cls }}" style="font-size:13px; vertical-align:middle">{{ label }}</span>{% endif %}{% endblock %}
+{% block subheading %}<span class="mono">{{ event.name }}</span>{% endblock %}
+{% block head %}
+<style>
+  .detail { grid-template-columns:minmax(0, 1fr) 320px; align-items:start; }
+  .detail > .grid { grid-template-columns:minmax(0, 1fr); min-width:0; }
+  .detail > aside { position:sticky; top:16px; }
+  @media (max-width: 1100px) { .detail { grid-template-columns:minmax(0, 1fr); } .detail > aside { position:static; } }
+  .summary-text { font-size:16px; font-weight:600; line-height:1.45; margin:0; }
+  dl.facts { display:grid; grid-template-columns:auto 1fr; gap:10px 14px; margin:0; font-size:13.5px; }
+  dl.facts dt { color:var(--ink-3); } dl.facts dd { margin:0; min-width:0; word-break:break-word; }
+  ol.steps { list-style:none; counter-reset:step; margin:0; padding:0; display:grid; gap:10px; }
+  ol.steps li { counter-increment:step; display:grid; grid-template-columns:28px 1fr; gap:12px; padding:12px; border:1px solid var(--line); border-radius:10px; background:var(--surface-2); }
+  ol.steps li::before { content:counter(step); width:26px; height:26px; border-radius:50%; display:grid; place-items:center; background:var(--accent-soft); color:var(--accent-ink); font-weight:700; font-size:12.5px; }
+  .proposal { border-left:3px solid var(--accent); padding-left:14px; }
+  .decision .who-line { color:var(--ink-2); margin:0 0 10px; }
+  .decision .row { display:flex; gap:10px; margin-top:12px; flex-wrap:wrap; }
+  .status-line { margin:14px 0 0; padding-top:12px; border-top:1px dashed var(--line); }
+  details.raw > summary { display:flex; align-items:center; gap:8px; padding:14px 18px; font-weight:600; }
+  details.raw[open] > summary { border-bottom:1px solid var(--line); }
+  details.raw .bd { padding:16px 18px; }
+</style>
+{% endblock %}
+{% block content %}
+<div class="grid detail">
+  <div class="grid">
+    {% if error %}
+    <div class="notice err" role="alert"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>
+      <p class="error" style="margin:0">{{ error }}</p></div>
+    {% endif %}
+    {% if decision and event.is_approval and not event.awaiting_decision %}
+    <div class="notice" role="status"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      <div>
+      {% if event.phase == "Pending" %}
+      <strong>Too late to {{ decision }}:</strong> the 1-hour approval window has passed and this request is being auto-rejected.
+      {% else %}
+      <strong>Your {{ decision }} was not recorded:</strong> this request was already decided —
+      {{ event.phase }} by {{ event.status.handledBy or "unknown" }}{% if event.status.handledAt %} at {{ event.status.handledAt }}{% endif %}.
+      {% endif %}
+      </div>
+    </div>
+    {% endif %}
+
+    <div class="card">
+      <div class="bd">
+        <p class="summary-text">{{ event.spec.summary }}</p>
+
+        {% if event.proposed_plan %}
+        <div class="proposal" style="margin-top:16px">
+          <p style="margin:0 0 10px"><strong>Proposed plan</strong> <span class="muted">({{ event.proposed_plan|length }} step{{ "s" if event.proposed_plan|length > 1 }})</span></p>
+          <ol class="steps">
+            {% for s in event.proposed_plan %}
+            <li><div><strong>{{ s.action_type }}</strong> <span class="res">{{ s.target.kind }} {{ s.target.namespace ~ "/" if s.target.namespace }}{{ s.target.name }}</span>
+              {% if s.parameters %}<div style="margin-top:6px"><code>{{ s.parameters|tojson }}</code></div>{% endif %}
+              {% if s.reasoning %}<div class="muted" style="margin-top:6px">{{ s.reasoning }}</div>{% endif %}</div></li>
+            {% endfor %}
+          </ol>
+          <p class="muted" style="margin:10px 0 0">On approval the orchestrator-agent runs these steps in order; every guardrail except the approval requirement still applies, and it stops at the first step that does not succeed.</p>
+        </div>
+        {% elif event.proposed_action %}
+        <div class="proposal" style="margin-top:16px">
+          <p style="margin:0">Proposed action: <strong>{{ event.proposed_action.action_type }}</strong>
+            <code>{{ event.proposed_action.parameters|tojson }}</code></p>
+          <p class="muted" style="margin:8px 0 0">On approval the {{ event.spec.sourceAgent }} executes it; every guardrail except the approval requirement still applies.</p>
+        </div>
+        {% elif event.is_approval %}
+        <p class="muted" style="margin:14px 0 0">No automated action is attached: approving records that a human accepts the recommendation and takes it from here.</p>
+        {% endif %}
+
+        {% if event.status.message %}<p class="status-line"><strong>Status:</strong> {{ event.status.message }}
+          {% if event.status.handledBy %}<span class="muted">({{ event.status.handledBy }}, {{ event.status.handledAt }})</span>{% endif %}</p>{% endif %}
+      </div>
+    </div>
+
+    {% if event.awaiting_decision %}
+    <div class="card decision" id="decide">
+      <div class="hd"><h2>Your decision</h2><span class="grow"></span><span class="pill Pending">expires in {{ event.expires_in }}</span></div>
+      <div class="bd">
+        <form method="post" action="/approvals/{{ event.name }}">
+          <p class="who-line">Decision as <strong>{{ user }}</strong> · recorded on the AgentEvent and announced in Slack/Teams</p>
+          <textarea name="comment" placeholder="Comment (optional): why you approve or reject"></textarea>
+          <div class="row">
+            <button class="approve{% if decision == 'approve' %} selected{% endif %}" name="decision" value="approve">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Approve</button>
+            <button class="reject{% if decision == 'reject' %} selected{% endif %}" name="decision" value="reject">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>Reject</button>
+          </div>
+        </form>
+      </div>
+    </div>
+    {% elif event.is_info %}
+    <div class="notice" style="border-color:var(--line-strong); background:var(--surface)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" style="color:var(--info)"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></svg>
+      <span><strong>For information only.</strong> The agent did not request an approval for this escalation, so
+      there is nothing to approve or reject here. Act on it yourself if needed, or ask Claude about it.</span></div>
+    {% elif event.is_approval and event.phase == "Pending" %}
+    <div class="notice"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      <span>The approval window has passed; the agent will mark this request auto-rejected.</span></div>
+    {% endif %}
+
+    <details class="card raw" open>
+      <summary><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>Payload</summary>
+      <div class="bd"><pre>{{ event.spec.payload|pretty }}</pre></div>
+    </details>
+    {% if event.status %}
+    <details class="card raw">
+      <summary><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>Status</summary>
+      <div class="bd"><pre>{{ event.status|pretty }}</pre></div>
+    </details>
+    {% endif %}
+  </div>
+
+  <aside class="card">
+    <div class="hd"><h2>Details</h2></div>
+    <div class="bd">
+      <dl class="facts">
+        <dt>Type</dt><dd>{{ event_type(event.spec.eventType) }}{% if event.spec.result %} <span class="muted">· {{ event.spec.result|replace("_", " ") }}</span>{% endif %}</dd>
+        <dt>When</dt><dd>{{ when(event.when) }}</dd>
+        <dt>From</dt><dd>{{ event.spec.sourceAgent }}</dd>
+        {% if event.spec.targetAgent %}<dt>To</dt><dd>{{ event.spec.targetAgent }}</dd>{% endif %}
+        {% if event.spec.severity %}<dt>Severity</dt><dd><span class="sev sev-{{ event.spec.severity }}">{{ event.spec.severity }}</span></dd>{% endif %}
+        <dt>Resource</dt><dd>{{ resource(event.resource) }}{% if event.e2e %} <span class="pill e2e" title="integration-test workload (agents.io/e2e)">E2E test</span>{% endif %}</dd>
+        {% if event.spec.eventType == "escalation" %}{% set label, cls = event.status_label %}<dt>Status</dt><dd><span class="badge {{ cls }}">{{ label }}</span> <span class="muted">({{ event.phase }})</span></dd>{% endif %}
+        {% if event.is_approval %}<dt>Approval</dt><dd>{% if event.awaiting_decision %}open · expires in {{ event.expires_in }}{% else %}closed{% endif %}</dd>{% endif %}
+        {% if event.spec.correlationId %}<dt>Correlation</dt><dd class="mono" style="font-size:12px">{{ event.spec.correlationId }}</dd>{% endif %}
+      </dl>
+    </div>
+  </aside>
+</div>
+{% endblock %}

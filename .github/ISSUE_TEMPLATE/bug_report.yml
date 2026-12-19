@@ -1,0 +1,60 @@
+name: Bug report
+description: Something does not work as documented (deployment, an agent, the ops portal, CI).
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. **Security problems go through Security → Report a vulnerability, not here.**
+        Remove subscription/tenant/object IDs, IP addresses, domain names and webhook URLs from everything you paste.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Deployment (azd / Terraform)
+        - Flux / k8s-base
+        - Pod Health Agent
+        - Scaling Agent
+        - Deployment Agent
+        - Node Pool Agent
+        - Security Agent
+        - Orchestrator / LLM layer
+        - Ops portal / approvals
+        - CI/CD workflows
+        - Documentation
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. azd env set ...
+        2. azd up
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant output
+      description: azd/Terraform output, agent logs (kubectl -n agents logs deploy/<agent>), Flux status. Redacted.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Commit
+      description: git rev-parse --short HEAD
+  - type: textarea
+    id: env
+    attributes:
+      label: Environment
+      description: Region, AKS version, azd/Terraform/Azure CLI versions, OS you deploy from.

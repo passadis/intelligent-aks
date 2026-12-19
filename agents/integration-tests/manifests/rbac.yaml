@@ -1,0 +1,67 @@
+# The runner (ServiceAccount e2e/e2e-runner) creates and deletes its own e2e-* workloads in web-apps
+# (the namespace the agents watch) and reads what the agents did: AgentEvents in agents, Kubernetes
+# Events in web-apps. It never writes AgentEvents, so it can neither raise nor answer approvals.
+# Whoever starts a run (CI: custom Azure role scoped to namespace e2e, terraform/main.tf) only needs
+# Jobs, ConfigMaps and pods in e2e; the web-apps cleanup also runs as an e2e-runner Job.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: e2e-runner
+  namespace: web-apps
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["apps"]
+    resources: ["replicasets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch", "delete"]
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["get", "list", "create", "delete"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: e2e-runner
+  namespace: web-apps
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: e2e-runner
+subjects:
+  - kind: ServiceAccount
+    name: e2e-runner
+    namespace: e2e
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: e2e-runner
+  namespace: agents
+rules:
+  - apiGroups: ["agents.io"]
+    resources: ["agentevents"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list"] # preflight: the in-cluster agents are available
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: e2e-runner
+  namespace: agents
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: e2e-runner
+subjects:
+  - kind: ServiceAccount
+    name: e2e-runner
+    namespace: e2e

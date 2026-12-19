@@ -1,0 +1,21 @@
+# Ops portal (ops.${DNS_ZONE}): agent timeline + approval queue behind Entra ID sign-in.
+# Applied by the Flux Kustomization "ops-portal" (k8s-base/flux-system/agents.yaml), which
+# substitutes the ${...} values (Terraform outputs). RBAC: k8s-base/rbac (ops-portal role).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: agents
+labels:
+  - pairs:
+      app.kubernetes.io/name: ops-portal
+      app.kubernetes.io/part-of: intelligent-aks
+    includeSelectors: false
+resources:
+  - serviceaccount.yaml
+  - secretproviderclass.yaml
+  - deployment.yaml
+  - service.yaml
+  - ingress.yaml
+images:
+  - name: ops-portal
+    newName: ${ACR_LOGIN_SERVER}/ops-portal
+    newTag: "b3c8050"

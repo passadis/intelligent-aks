@@ -1,0 +1,141 @@
+# AgentEvent (agents.io/v1alpha1): how agents talk to each other (CLAUDE.md: "Inter-agent
+# communication uses Kubernetes CRDs, not message queues").
+#
+# One AgentEvent = one event of the shared contract (agents/shared-contracts/events.py):
+#   spec.payload        the full event as JSON (parsed back with shared_contracts.events)
+#   spec.* / labels     the fields agents and humans filter on
+#   status              written by the agent the event is addressed to (spec.targetAgent)
+#
+# Approvals: escalations with targetAgent=human and requiresApproval=true are approval requests.
+# The ops portal sets phase Approved/Rejected; with no answer within 1 hour the agent that asked
+# sets Rejected. An approved request that carries spec.payload.context.proposed_action is then
+# executed by its source agent (phase Resolved/Failed, approvedBy kept).
+#
+# Agents persist escalations and actions here (AGENT_EVENT_KINDS); observations and decisions
+# stay in the logs. Events live in the `agents` namespace and are deleted by the agent that
+# created them after AGENT_EVENT_TTL_HOURS (default 72).
+#
+#   kubectl get agentevents -n agents
+#   kubectl get agentevents -n agents -l agents.io/target-agent=scaling-agent
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: agentevents.agents.io
+  labels:
+    app.kubernetes.io/part-of: intelligent-aks
+spec:
+  group: agents.io
+  scope: Namespaced
+  names:
+    kind: AgentEvent
+    listKind: AgentEventList
+    plural: agentevents
+    singular: agentevent
+    shortNames: ["aev"]
+    categories: ["agents"]
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Type
+          type: string
+          jsonPath: .spec.eventType
+        - name: Source
+          type: string
+          jsonPath: .spec.sourceAgent
+        - name: Target
+          type: string
+          jsonPath: .spec.targetAgent
+        - name: Severity
+          type: string
+          jsonPath: .spec.severity
+        - name: Resource
+          type: string
+          jsonPath: .spec.resourceRef.name
+        - name: Phase
+          type: string
+          jsonPath: .status.phase
+        - name: Summary
+          type: string
+          jsonPath: .spec.summary
+          priority: 1 # kubectl get -o wide
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: ["spec"]
+          properties:
+            spec:
+              type: object
+              required: ["eventType", "eventId", "sourceAgent", "timestamp", "payload"]
+              properties:
+                eventType:
+                  type: string
+                  enum: ["observation", "decision", "action", "escalation"]
+                eventId:
+                  type: string
+                sourceAgent:
+                  type: string
+                targetAgent:
+                  type: string
+                  description: Agent (or "human") expected to handle the event. Empty = informational.
+                timestamp:
+                  type: string
+                  format: date-time
+                correlationId:
+                  type: string
+                severity:
+                  type: string
+                  enum: ["info", "low", "medium", "high", "critical"]
+                requiresApproval:
+                  type: boolean
+                actionType:
+                  type: string
+                result:
+                  type: string
+                  description: Action outcome (actions only)
+                summary:
+                  type: string
+                  maxLength: 1024
+                resourceRef:
+                  type: object
+                  properties:
+                    kind: {type: string}
+                    name: {type: string}
+                    namespace: {type: string}
+                    apiVersion: {type: string}
+                    uid: {type: string}
+                payload:
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+              x-kubernetes-validations:
+                - rule: self == oldSelf
+                  message: spec is immutable
+            status:
+              type: object
+              properties:
+                phase:
+                  type: string
+                  enum: ["Pending", "Approved", "Resolved", "Forwarded", "Rejected", "Failed"]
+                handledBy:
+                  type: string
+                handledAt:
+                  type: string
+                  format: date-time
+                message:
+                  type: string
+                  maxLength: 2048
+                forwardedTo:
+                  type: string
+                  description: Name of the AgentEvent this one was forwarded as
+                approvedBy:
+                  type: string
+                  description: Who approved it in the ops portal (kept when the agent then executes)
+                approvedAt:
+                  type: string
+                  format: date-time

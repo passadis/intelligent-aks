@@ -1,0 +1,44 @@
+# Let's Encrypt via DNS-01 against the Azure DNS zone (works for wildcards and does
+# not depend on the ingress serving HTTP before a certificate exists).
+# cert-manager authenticates with Entra workload identity (id-<prefix>-cert-manager,
+# DNS Zone Contributor on this zone only). ${VARS} come from Terraform via Flux.
+#
+# Use letsencrypt-staging while testing (high rate limits, untrusted certs):
+#   cert-manager.io/cluster-issuer: letsencrypt-staging
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-staging
+spec:
+  acme:
+    server: https://acme-staging-v02.api.letsencrypt.org/directory
+    privateKeySecretRef:
+      name: letsencrypt-staging-account-key
+    solvers:
+      - dns01:
+          azureDNS:
+            environment: AzurePublicCloud
+            subscriptionID: "${AZURE_SUBSCRIPTION_ID}"
+            resourceGroupName: "${DNS_ZONE_RESOURCE_GROUP}"
+            hostedZoneName: "${DNS_ZONE}"
+            managedIdentity:
+              clientID: "${CERT_MANAGER_CLIENT_ID}"
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-prod
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    privateKeySecretRef:
+      name: letsencrypt-prod-account-key
+    solvers:
+      - dns01:
+          azureDNS:
+            environment: AzurePublicCloud
+            subscriptionID: "${AZURE_SUBSCRIPTION_ID}"
+            resourceGroupName: "${DNS_ZONE_RESOURCE_GROUP}"
+            hostedZoneName: "${DNS_ZONE}"
+            managedIdentity:
+              clientID: "${CERT_MANAGER_CLIENT_ID}"

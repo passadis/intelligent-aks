@@ -1,0 +1,223 @@
+# kube-prometheus-stack: Prometheus (7d local retention) + Alertmanager + Grafana.
+# Long-term storage: remote-write of a curated metric subset to the Azure Monitor
+# workspace, authenticated with Entra workload identity (no secrets).
+#
+# ${VARS} come from Terraform via the Flux Kustomization postBuild substitution.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: kube-prometheus-stack
+  namespace: monitoring
+spec:
+  interval: 30m
+  timeout: 15m
+  chart:
+    spec:
+      chart: kube-prometheus-stack
+      version: "96.2.x"
+      sourceRef:
+        kind: HelmRepository
+        name: prometheus-community
+        namespace: monitoring
+      interval: 12h
+  install:
+    crds: CreateReplace
+    remediation:
+      retries: 3
+  upgrade:
+    crds: CreateReplace
+    remediation:
+      retries: 3
+      remediateLastFailure: true
+  values:
+    fullnameOverride: kps
+
+    # --- AKS: managed control plane components are not scrapeable; Cilium replaces kube-proxy
+    kubeControllerManager:
+      enabled: false
+    kubeScheduler:
+      enabled: false
+    kubeEtcd:
+      enabled: false
+    kubeProxy:
+      enabled: false
+    defaultRules:
+      create: true
+      rules:
+        etcd: false
+        kubeControllerManager: false
+        kubeSchedulerAlerting: false
+        kubeSchedulerRecording: false
+        kubeProxy: false
+
+    prometheusOperator:
+      nodeSelector:
+        role: workload
+      resources:
+        requests:
+          cpu: 100m
+          memory: 128Mi
+        limits:
+          memory: 512Mi
+
+    kube-state-metrics:
+      nodeSelector:
+        role: workload
+      # expose deployment/pod annotations used by the agents (agents.io/*)
+      metricAnnotationsAllowList:
+        - deployments=[agents.io/min-replicas,agents.io/max-replicas,agents.io/protected,agents.io/auto-rollback,agents.io/scaling-strategy]
+      metricLabelsAllowlist:
+        - nodes=[kubernetes.azure.com/agentpool] # node count by pool (Grafana cluster-overview)
+        - pods=[app,app.kubernetes.io/name]
+        - deployments=[app,app.kubernetes.io/name]
+
+    prometheus-node-exporter:
+      # runs on every pool, including the tainted system and agent pools
+      tolerations:
+        - operator: Exists
+
+    alertmanager:
+      alertmanagerSpec:
+        replicas: 1
+        nodeSelector:
+          role: workload
+        resources:
+          requests:
+            cpu: 50m
+            memory: 64Mi
+          limits:
+            memory: 256Mi
+
+    prometheus:
+      serviceAccount:
+        create: true
+        name: prometheus # federated with the Entra identity id-<prefix>-prometheus
+        annotations:
+          azure.workload.identity/client-id: "${PROMETHEUS_CLIENT_ID}"
+      prometheusSpec:
+        replicas: 1
+        retention: 7d
+        retentionSize: 45GB
+        scrapeInterval: 30s
+        evaluationInterval: 30s
+        externalLabels:
+          cluster: "${CLUSTER_NAME}"
+          environment: "${ENVIRONMENT}"
+        podMetadata:
+          labels:
+            azure.workload.identity/use: "true"
+        nodeSelector:
+          role: workload
+        resources:
+          requests:
+            cpu: 500m
+            memory: 2Gi
+          limits:
+            memory: 4Gi
+        # pick up every ServiceMonitor / PodMonitor / PrometheusRule in the cluster
+        serviceMonitorSelectorNilUsesHelmValues: false
+        podMonitorSelectorNilUsesHelmValues: false
+        ruleSelectorNilUsesHelmValues: false
+        probeSelectorNilUsesHelmValues: false
+        scrapeConfigSelectorNilUsesHelmValues: false # out-of-cluster agents (servicemonitors/)
+        storageSpec:
+          volumeClaimTemplate:
+            spec:
+              storageClassName: managed-csi-premium
+              accessModes: ["ReadWriteOnce"]
+              resources:
+                requests:
+                  storage: 50Gi
+        remoteWrite:
+          - url: "${PROMETHEUS_REMOTE_WRITE_URL}"
+            azureAd:
+              cloud: AzurePublic
+              workloadIdentity:
+                clientId: "${PROMETHEUS_CLIENT_ID}"
+                tenantId: "${AZURE_TENANT_ID}"
+            # Azure Monitor bills per ingested sample: ship only what long-term
+            # dashboards / post-incident analysis need. Recording rules (name contains ':')
+            # carry the aggregated cluster/namespace/pod views.
+            writeRelabelConfigs:
+              - sourceLabels: [__name__]
+                action: keep
+                regex: >-
+                  up|ALERTS|.+:.+|agents_.+|nginx_ingress_.+|kube_(deployment|pod|node|horizontalpodautoscaler|replicaset|namespace|persistentvolumeclaim)_.+|node_(cpu_seconds_total|memory_MemAvailable_bytes|memory_MemTotal_bytes|filesystem_avail_bytes|filesystem_size_bytes|load1)|container_(cpu_usage_seconds_total|memory_working_set_bytes|oom_events_total)
+            queueConfig:
+              capacity: 2500
+              maxShards: 10
+              maxSamplesPerSend: 1000
+
+    grafana:
+      nodeSelector:
+        role: workload
+      # Entra ID sign-in with workload identity: the federated credential of the app registration
+      # (Terraform azuread_application.grafana) trusts this service account; no client secret.
+      serviceAccount:
+        annotations:
+          azure.workload.identity/client-id: "${GRAFANA_CLIENT_ID}"
+      podLabels:
+        azure.workload.identity/use: "true"
+      admin:
+        existingSecret: grafana-admin
+        userKey: admin-user
+        passwordKey: admin-password
+      # CSI mount creates/syncs the grafana-admin Secret from Key Vault
+      extraVolumes:
+        - name: kv-secrets
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: grafana-kv
+      extraVolumeMounts:
+        - name: kv-secrets
+          mountPath: /mnt/kv-secrets
+          readOnly: true
+      persistence:
+        enabled: false # dashboards are provisioned from ConfigMaps (dashboards/, Step 16)
+      sidecar:
+        dashboards:
+          enabled: true
+          label: grafana_dashboard
+          searchNamespace: ALL
+          folderAnnotation: grafana_folder # dashboards/kustomization.yaml: "Intelligent AKS"
+          provider:
+            foldersFromFilesStructure: true
+      grafana.ini:
+        server:
+          root_url: "https://grafana.${DNS_ZONE}"
+        auth.anonymous:
+          enabled: false
+        users:
+          allow_sign_up: false
+          auto_assign_org_role: Viewer # any tenant user signing in with Entra ID
+        # Entra ID: approvers group -> Admin of the main org, everyone else in the tenant -> Viewer.
+        # The local admin (Key Vault) still signs in with the login form (break-glass).
+        auth.azuread:
+          enabled: true
+          name: Microsoft Entra ID
+          allow_sign_up: true
+          auto_login: false
+          client_id: "${GRAFANA_CLIENT_ID}"
+          client_authentication: workload_identity
+          federated_credential_audience: api://AzureADTokenExchange
+          scopes: openid email profile
+          auth_url: "https://login.microsoftonline.com/${AZURE_TENANT_ID}/oauth2/v2.0/authorize"
+          token_url: "https://login.microsoftonline.com/${AZURE_TENANT_ID}/oauth2/v2.0/token"
+          allowed_organizations: "${AZURE_TENANT_ID}"
+          org_mapping: "${APPROVERS_GROUP_ID}:1:Admin"
+          role_attribute_strict: false
+          skip_org_role_sync: false
+          use_pkce: true
+      ingress:
+        enabled: true
+        ingressClassName: nginx
+        annotations:
+          cert-manager.io/cluster-issuer: letsencrypt-prod
+        hosts:
+          - "grafana.${DNS_ZONE}"
+        tls:
+          - secretName: grafana-tls
+            hosts:
+              - "grafana.${DNS_ZONE}"

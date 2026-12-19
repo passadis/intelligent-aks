@@ -1,0 +1,51 @@
+# Store admin UI: reachable only from the operator CIDRs (Terraform var
+# admin_allowed_cidrs -> Flux substitution ${ADMIN_ALLOWED_CIDRS}); everyone else gets 403.
+# Uses the F5 NGINX VirtualServer + Policy CRDs because plain Ingress has no
+# snippet-free IP allowlisting. Client IPs are preserved by the ingress Service
+# (externalTrafficPolicy: Local).
+apiVersion: k8s.nginx.org/v1
+kind: Policy
+metadata:
+  name: admin-allowlist
+  namespace: web-apps
+spec:
+  ingressClassName: nginx
+  accessControl:
+    allow: ${ADMIN_ALLOWED_CIDRS} # JSON list from Terraform, e.g. ["1.2.3.4/32"]
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: admin-tls
+  namespace: web-apps
+spec:
+  secretName: admin-tls
+  dnsNames:
+    - "admin.${DNS_ZONE}"
+  issuerRef:
+    kind: ClusterIssuer
+    name: letsencrypt-prod
+---
+apiVersion: k8s.nginx.org/v1
+kind: VirtualServer
+metadata:
+  name: store-admin
+  namespace: web-apps
+spec:
+  host: "admin.${DNS_ZONE}"
+  ingressClassName: nginx
+  tls:
+    secret: admin-tls
+    redirect:
+      enable: true
+      code: 301
+  policies:
+    - name: admin-allowlist
+  upstreams:
+    - name: store-admin
+      service: store-admin
+      port: 80
+  routes:
+    - path: /
+      action:
+        pass: store-admin

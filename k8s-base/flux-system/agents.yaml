@@ -1,0 +1,144 @@
+# In-cluster agents (agents namespace, agent node pool).
+#   rbac, monitoring, crds ─> agent-pod-health, agent-scaling, agent-deployment
+#   rbac, crds, cert-manager-issuers ─> ops-portal (ops.<zone>: timeline + approvals, Entra sign-in)
+# Each agent is its own Kustomization so one bad rollout doesn't block the others.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: agent-pod-health
+  namespace: flux-system
+spec:
+  interval: 10m
+  path: ./agents/in-cluster/pod-health-agent/manifests
+  prune: true
+  wait: true
+  timeout: 5m
+  dependsOn:
+    - name: rbac
+    - name: monitoring # ServiceMonitor CRD + Prometheus it queries
+    - name: crds # AgentEvent
+  sourceRef:
+    kind: GitRepository
+    name: cluster-config
+  postBuild:
+    substitute:
+      ACR_LOGIN_SERVER: "${ACR_LOGIN_SERVER}"
+      DNS_ZONE: "${DNS_ZONE}"
+      KEYVAULT_NAME: "${KEYVAULT_NAME}"
+      KUBELET_CLIENT_ID: "${KUBELET_CLIENT_ID}"
+      AZURE_TENANT_ID: "${AZURE_TENANT_ID}"
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: agent-scaling
+  namespace: flux-system
+spec:
+  interval: 10m
+  path: ./agents/in-cluster/scaling-agent/manifests
+  prune: true
+  wait: true
+  timeout: 5m
+  dependsOn:
+    - name: rbac
+    - name: monitoring
+    - name: crds
+  sourceRef:
+    kind: GitRepository
+    name: cluster-config
+  postBuild:
+    substitute:
+      ACR_LOGIN_SERVER: "${ACR_LOGIN_SERVER}"
+      DNS_ZONE: "${DNS_ZONE}"
+      KEYVAULT_NAME: "${KEYVAULT_NAME}"
+      KUBELET_CLIENT_ID: "${KUBELET_CLIENT_ID}"
+      AZURE_TENANT_ID: "${AZURE_TENANT_ID}"
+---
+# Deployment Agent: monitors rollouts in web-apps, auto-rollback + deploy block (Step 12)
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: agent-deployment
+  namespace: flux-system
+spec:
+  interval: 10m
+  path: ./agents/in-cluster/deployment-agent/manifests
+  prune: true
+  wait: true
+  timeout: 5m
+  dependsOn:
+    - name: rbac
+    - name: monitoring
+    - name: crds
+  sourceRef:
+    kind: GitRepository
+    name: cluster-config
+  postBuild:
+    substitute:
+      ACR_LOGIN_SERVER: "${ACR_LOGIN_SERVER}"
+      DNS_ZONE: "${DNS_ZONE}"
+      KEYVAULT_NAME: "${KEYVAULT_NAME}"
+      KUBELET_CLIENT_ID: "${KUBELET_CLIENT_ID}"
+      AZURE_TENANT_ID: "${AZURE_TENANT_ID}"
+      APPINSIGHTS_APP_ID: "${APPINSIGHTS_APP_ID}"
+      DEPLOYMENT_AGENT_CLIENT_ID: "${DEPLOYMENT_AGENT_CLIENT_ID}"
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: ops-portal
+  namespace: flux-system
+spec:
+  interval: 10m
+  path: ./agents/in-cluster/ops-portal/manifests
+  prune: true
+  wait: true
+  timeout: 5m
+  dependsOn:
+    - name: rbac
+    - name: crds
+    - name: cert-manager-issuers # TLS for ops.<zone>
+  sourceRef:
+    kind: GitRepository
+    name: cluster-config
+  postBuild:
+    substitute:
+      ACR_LOGIN_SERVER: "${ACR_LOGIN_SERVER}"
+      DNS_ZONE: "${DNS_ZONE}"
+      KEYVAULT_NAME: "${KEYVAULT_NAME}"
+      KUBELET_CLIENT_ID: "${KUBELET_CLIENT_ID}"
+      AZURE_TENANT_ID: "${AZURE_TENANT_ID}"
+      OPS_PORTAL_CLIENT_ID: "${OPS_PORTAL_CLIENT_ID}"
+      APPROVERS_GROUP_ID: "${APPROVERS_GROUP_ID}"
+      POD_CIDR: "${POD_CIDR}"
+      FOUNDRY_BASE_URL: "${FOUNDRY_BASE_URL}"
+      FOUNDRY_DEPLOYMENT: "${FOUNDRY_DEPLOYMENT}"
+      ACA_DEFAULT_DOMAIN: "${ACA_DEFAULT_DOMAIN}"
+      ORCHESTRATOR_AGENT_APP: "${ORCHESTRATOR_AGENT_APP}"
+---
+# Integration-test runner (Step 19): ServiceAccount, RBAC and settings. Scenarios run on demand as
+# Jobs (.github/workflows/integration-tests.yml -> agents/integration-tests/run.sh); nothing runs here.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: integration-tests
+  namespace: flux-system
+spec:
+  interval: 10m
+  path: ./agents/integration-tests/manifests
+  prune: true
+  wait: true
+  timeout: 5m
+  dependsOn:
+    - name: rbac
+    - name: crds
+  sourceRef:
+    kind: GitRepository
+    name: cluster-config
+  postBuild:
+    substitute:
+      ACR_LOGIN_SERVER: "${ACR_LOGIN_SERVER}"
+      ACA_DEFAULT_DOMAIN: "${ACA_DEFAULT_DOMAIN}"
+      ORCHESTRATOR_AGENT_APP: "${ORCHESTRATOR_AGENT_APP}"
+      NODE_POOL_AGENT_APP: "${NODE_POOL_AGENT_APP}"
+      SECURITY_AGENT_APP: "${SECURITY_AGENT_APP}"

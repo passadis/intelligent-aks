@@ -1,0 +1,122 @@
+# Flux Kustomizations reconciled by the root Kustomization
+# (flux-system/cluster-config-flux-system, created by Terraform via the AKS Flux extension).
+#
+# ${VAR} placeholders below are filled by the ROOT Kustomization's postBuild
+# substitution (values from Terraform outputs) and handed down explicitly to the
+# child Kustomizations that need them.
+#
+# Order:  namespaces ─┬─> rbac
+#                     ├─> ingress ──────┐
+#                     └─> cert-manager ─┴─> cert-manager-issuers
+#         crds (AgentEvent; no dependencies, never pruned)
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: namespaces
+  namespace: flux-system
+spec:
+  interval: 10m
+  path: ./k8s-base/namespaces
+  prune: false # never let a Git mistake delete a namespace (and everything in it)
+  sourceRef:
+    kind: GitRepository
+    name: cluster-config
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: rbac
+  namespace: flux-system
+spec:
+  interval: 10m
+  path: ./k8s-base/rbac
+  prune: true
+  dependsOn:
+    - name: namespaces
+  sourceRef:
+    kind: GitRepository
+    name: cluster-config
+  postBuild:
+    substitute:
+      # object ID of the node-pool-agent managed identity (Azure Container Apps, Terraform)
+      NODE_POOL_AGENT_PRINCIPAL_ID: "${NODE_POOL_AGENT_PRINCIPAL_ID}"
+      SECURITY_AGENT_PRINCIPAL_ID: "${SECURITY_AGENT_PRINCIPAL_ID}"
+      ORCHESTRATOR_AGENT_PRINCIPAL_ID: "${ORCHESTRATOR_AGENT_PRINCIPAL_ID}"
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: ingress
+  namespace: flux-system
+spec:
+  interval: 10m
+  path: ./k8s-base/ingress
+  prune: true
+  wait: true
+  timeout: 10m
+  dependsOn:
+    - name: namespaces
+  sourceRef:
+    kind: GitRepository
+    name: cluster-config
+  postBuild:
+    substitute:
+      INGRESS_RESOURCE_GROUP: "${INGRESS_RESOURCE_GROUP}"
+      INGRESS_PIP_NAME: "${INGRESS_PIP_NAME}"
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: cert-manager
+  namespace: flux-system
+spec:
+  interval: 10m
+  path: ./k8s-base/cert-manager
+  prune: true
+  wait: true
+  timeout: 10m
+  dependsOn:
+    - name: namespaces
+  sourceRef:
+    kind: GitRepository
+    name: cluster-config
+  postBuild:
+    substitute:
+      CERT_MANAGER_CLIENT_ID: "${CERT_MANAGER_CLIENT_ID}"
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: cert-manager-issuers
+  namespace: flux-system
+spec:
+  interval: 10m
+  path: ./k8s-base/cert-manager/issuers
+  prune: true
+  dependsOn:
+    - name: cert-manager
+    - name: ingress
+  sourceRef:
+    kind: GitRepository
+    name: cluster-config
+  postBuild:
+    substitute:
+      AZURE_SUBSCRIPTION_ID: "${AZURE_SUBSCRIPTION_ID}"
+      DNS_ZONE: "${DNS_ZONE}"
+      DNS_ZONE_RESOURCE_GROUP: "${DNS_ZONE_RESOURCE_GROUP}"
+      CERT_MANAGER_CLIENT_ID: "${CERT_MANAGER_CLIENT_ID}"
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: crds
+  namespace: flux-system
+spec:
+  interval: 10m
+  path: ./k8s-base/crds
+  prune: false # deleting a CRD deletes every AgentEvent with it
+  wait: true # Established before the agents that use it start
+  timeout: 2m
+  sourceRef:
+    kind: GitRepository
+    name: cluster-config

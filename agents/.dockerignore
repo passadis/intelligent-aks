@@ -1,0 +1,10 @@
+.venv
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/.ruff_cache
+**/tests
+# the integration-tests image ships its scenarios (Step 19)
+!integration-tests/tests
+**/manifests
+*.egg-info

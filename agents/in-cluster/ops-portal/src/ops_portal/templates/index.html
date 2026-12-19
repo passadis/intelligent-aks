@@ -1,0 +1,236 @@
+{% extends "base.html" %}
+{% from "_macros.html" import event_type, when %}
+{% block title %}Overview{% endblock %}
+{% block heading %}Operations overview{% endblock %}
+{% block subheading %}What the agents saw, did and escalated over the last 72 hours · updated {{ ov.updated[11:16] }} UTC{% endblock %}
+{% block actions %}<a class="btn sm" href="{{ request.url.path }}{{ '?' ~ request.url.query if request.url.query }}">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 11-2.6-6.4M21 3v6h-6"/></svg>Refresh</a>{% endblock %}
+{% block head %}
+<style>
+  /* Charts: one series (the accent), thin marks with rounded data ends, recessive grid, hover tooltips. */
+  .charts { grid-template-columns:minmax(0, 3fr) minmax(0, 2fr); }
+  @media (max-width: 1100px) { .charts { grid-template-columns:1fr; } }
+  .cols { position:relative; height:168px; display:flex; align-items:flex-end; gap:3px; padding:0 2px; margin:6px 0 0 30px;
+          border-bottom:1px solid var(--line-strong);
+          background:linear-gradient(var(--line), var(--line)) 0 0 / 100% 1px no-repeat,
+                     linear-gradient(var(--line), var(--line)) 0 50% / 100% 1px no-repeat; }
+  .cols .axis { position:absolute; left:-30px; font-size:11px; color:var(--ink-3); font-variant-numeric:tabular-nums; width:24px; text-align:right; }
+  .cols .axis.top { top:-7px; } .cols .axis.mid { top:calc(50% - 7px); } .cols .axis.zero { bottom:-7px; }
+  .col { flex:1; height:100%; display:flex; align-items:flex-end; position:relative; outline:none; }
+  .col > i { display:block; width:100%; max-width:22px; margin:0 auto; border-radius:4px 4px 0 0; background:var(--series); min-height:2px; transition:filter .12s; }
+  .col.zero > i { background:var(--line); }
+  .col:hover > i, .col:focus > i { filter:brightness(1.15); }
+  .tip { position:absolute; bottom:calc(100% + 8px); left:50%; transform:translateX(-50%); background:var(--ink); color:var(--surface);
+         font-size:12px; padding:5px 9px; border-radius:6px; white-space:nowrap; pointer-events:none; opacity:0; transition:opacity .12s; z-index:2; box-shadow:var(--shadow-lg); }
+  .col:hover .tip, .col:focus .tip { opacity:1; }
+  .col .tip { bottom:auto; top:-34px; }
+  .xlabels { display:flex; gap:3px; margin:6px 2px 0 32px; font-size:11px; color:var(--ink-3); font-variant-numeric:tabular-nums; }
+  .xlabels span { flex:1; text-align:center; white-space:nowrap; overflow:visible; }
+  .bars { display:grid; gap:10px; }
+  .bar { display:grid; grid-template-columns:140px 1fr 42px; align-items:center; gap:10px; font-size:13px; color:var(--ink); border-radius:6px; padding:2px 4px; margin:0 -4px; }
+  .bar:hover { text-decoration:none; background:var(--surface-2); }
+  .bar .name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--ink-2); }
+  .bar .track { height:10px; border-radius:6px; background:var(--series-track); overflow:hidden; }
+  .bar .track > i { display:block; height:100%; background:var(--series); border-radius:0 4px 4px 0; min-width:3px; }
+  .bar .n { text-align:right; font-weight:600; font-variant-numeric:tabular-nums; }
+  .approvals { display:grid; }
+  #timeline table { table-layout:fixed; }
+  @media (max-width: 900px) { #timeline table { min-width:760px; } }
+  #timeline .sub { margin-top:4px; font-size:12.5px; }
+  #timeline .where { margin-top:6px; }
+  #timeline td { overflow-wrap:anywhere; }
+  .clamp { display:-webkit-box; -webkit-line-clamp:3; line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; color:var(--ink); }
+  .clamp:hover { color:var(--accent-ink); text-decoration:none; }
+  .quick { display:flex; gap:6px; margin:0; }
+  @media (max-width: 900px) { .appr { grid-template-columns:auto minmax(0, 1fr); } .appr .side-r { grid-column:2; flex-wrap:wrap; } }
+  .appr { display:grid; grid-template-columns:auto minmax(0, 1fr) auto; gap:14px; align-items:center; padding:14px 18px; border-bottom:1px solid var(--line); }
+  .appr:last-child { border-bottom:0; } .appr:hover { background:var(--surface-2); }
+  .appr .ico { width:36px; height:36px; border-radius:10px; display:grid; place-items:center; background:var(--warn-soft); color:var(--warn); }
+  .appr .ico svg { width:18px; height:18px; }
+  .appr .title { font-weight:600; } .appr .meta { color:var(--ink-3); font-size:12.5px; margin-top:2px; display:flex; flex-wrap:wrap; gap:4px 12px; align-items:center; }
+  .appr .side-r { display:flex; align-items:center; gap:12px; }
+  .expiry { font-size:12.5px; color:var(--ink-3); white-space:nowrap; font-variant-numeric:tabular-nums; }
+  h2 .pill { background:var(--warn-soft); color:var(--warn); border-color:transparent; font-weight:700; }
+  h2 .pill.zero { background:var(--good-soft); color:var(--good); }
+</style>
+{% endblock %}
+{% block content %}
+{% set n_actions = ov.by_type.get("action", 0) %}
+{% set n_escalations = ov.by_type.get("escalation", 0) %}
+
+<section class="grid stats" aria-label="Key figures">
+  <div class="card stat {{ 'attention' if pending }}">
+    <div class="label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 12l2 2 4-4"/><path d="M12 3l7 3v6c0 4.5-3 7.7-7 9-4-1.3-7-4.5-7-9V6z"/></svg>Awaiting approval</div>
+    <div class="value">{{ pending|length }}</div>
+    <div class="meta">{% if pending %}auto-rejected after 1 hour without a decision{% else %}nothing waiting for a decision{% endif %}</div>
+  </div>
+  <div class="card stat">
+    <div class="label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg>Actions taken</div>
+    <div class="value">{{ n_actions }}</div>
+    <div class="meta">{{ ov.actions_succeeded }} succeeded · {{ ov.actions_failed }} failed{% if ov.actions_blocked %} · {{ ov.actions_blocked }} blocked{% endif %}</div>
+  </div>
+  <div class="card stat">
+    <div class="label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.5 2.5L16 9.5"/></svg>Action success rate</div>
+    {% if ov.success_rate is none %}
+    <div class="value muted">–</div><div class="meta">no completed actions yet</div>
+    {% else %}
+    <div class="value">{{ ov.success_rate }}<small>%</small></div>
+    <div class="meter" role="img" aria-label="{{ ov.success_rate }} percent of completed actions succeeded"><i style="width:{{ ov.success_rate }}%"></i></div>
+    {% endif %}
+  </div>
+  <div class="card stat">
+    <div class="label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9L1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/></svg>Escalations</div>
+    <div class="value">{{ n_escalations }}</div>
+    <div class="meta">{{ ov.escalations_to_human }} to humans · {{ n_escalations - ov.escalations_to_human }} between agents</div>
+  </div>
+  <div class="card stat">
+    <div class="label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h6v6H9z"/></svg>Active agents</div>
+    <div class="value">{{ ov.by_agent|length }}</div>
+    <div class="meta">{{ ov.total }} events kept{% if ov.e2e %} · {{ ov.e2e }} from E2E tests{% endif %}</div>
+  </div>
+</section>
+
+<section class="grid charts">
+  <div class="card">
+    <div class="hd"><h2>Agent activity</h2><span class="grow"></span><span class="hint">events per hour, last 24 h (UTC)</span></div>
+    <div class="bd">
+      {% set top = [ov.hourly_max + ov.hourly_max % 2, 2]|max %}{# even, so the middle gridline is a whole number #}
+      <div class="cols" role="img" aria-label="Agent events per hour over the last 24 hours, peak {{ ov.hourly_max }}">
+        <span class="axis top">{{ top }}</span>
+        <span class="axis mid">{{ top // 2 }}</span>
+        <span class="axis zero">0</span>
+        {% for label, n in ov.hourly %}
+        <span class="col {{ 'zero' if n == 0 }}" tabindex="0" aria-label="{{ label }} UTC: {{ n }} events">
+          <i style="height:{{ (100 * n / top)|round(1) if n else 1.5 }}%"></i>
+          <span class="tip">{{ label }}–{{ label[:2] }}:59 · <b>{{ n }}</b> event{{ "s" if n != 1 }}</span>
+        </span>
+        {% endfor %}
+      </div>
+      <div class="xlabels" aria-hidden="true">
+        {% for label, n in ov.hourly %}<span>{{ label if loop.index0 % 4 == 0 else "" }}</span>{% endfor %}
+      </div>
+      <table class="sr-only"><caption>Events per hour (UTC)</caption>
+        <tr><th>Hour</th><th>Events</th></tr>
+        {% for label, n in ov.hourly %}<tr><td>{{ label }}</td><td>{{ n }}</td></tr>{% endfor %}
+      </table>
+    </div>
+  </div>
+  <div class="card">
+    <div class="hd"><h2>Events by agent</h2><span class="grow"></span><span class="hint">last 72 h</span></div>
+    <div class="bd">
+      {% if ov.by_agent %}
+      {% set most = ov.by_agent[0][1] %}
+      <div class="bars">
+        {% for agent, n in ov.by_agent %}
+        <a class="bar" href="/?agent={{ agent|urlencode }}#timeline" title="{{ agent }}: {{ n }} events · show in timeline">
+          <span class="name">{{ agent }}</span>
+          <span class="track"><i style="width:{{ (100 * n / most)|round(1) }}%"></i></span>
+          <span class="n">{{ n }}</span>
+        </a>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p class="muted">No agent events yet.</p>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
+<section class="card flush" id="approvals">
+  <div class="hd">
+    <h2>Pending approvals <span class="pill{{ ' zero' if not pending }}">{{ pending|length }}</span></h2>
+    <span class="grow"></span><span class="hint">Approve or reject; every guardrail except the approval itself still applies</span>
+  </div>
+  <div class="bd">
+  {% if pending %}
+    <div class="approvals">
+    {% for e in pending %}
+      <div class="appr">
+        <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 12l2 2 4-4"/><path d="M12 3l7 3v6c0 4.5-3 7.7-7 9-4-1.3-7-4.5-7-9V6z"/></svg></span>
+        <div>
+          <div class="title">{{ e.spec.summary }}</div>
+          <div class="meta">
+            <span>{{ e.spec.sourceAgent }}</span>
+            <span class="res">{{ e.resource }}</span>{% if e.e2e %} <span class="pill e2e">E2E</span>{% endif %}
+            <span>raised {{ e.age }} ago</span>
+            {% if e.proposed_plan %}<span>plan: {{ e.proposed_plan|map(attribute="action_type")|join(", ") }}</span>{% elif e.proposed_action %}<span>action: {{ e.proposed_action.action_type }}</span>{% endif %}
+          </div>
+        </div>
+        <div class="side-r">
+          <span class="expiry" title="auto-rejected when this reaches 0">expires in {{ e.expires_in }}</span>
+          <a class="btn sm" href="/approvals/{{ e.name }}">Review</a>
+          <form method="post" action="/approvals/{{ e.name }}" class="quick" data-summary="{{ e.spec.summary[:300] }}"
+                data-what="{% if e.proposed_plan %}plan: {{ e.proposed_plan|map(attribute='action_type')|join(', ') }}{% elif e.proposed_action %}action: {{ e.proposed_action.action_type }}{% else %}no automated action (acknowledgement){% endif %}">
+            <button class="sm approve" name="decision" value="approve" title="Approve without a comment">Approve</button>
+            <button class="sm reject" name="decision" value="reject" title="Reject without a comment">Reject</button>
+          </form>
+        </div>
+      </div>
+    {% endfor %}
+    </div>
+  {% else %}
+    <div class="empty">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.5 2.5L16 9.5"/></svg>
+      <b>All clear</b><span>Nothing waiting for a decision.</span>
+    </div>
+  {% endif %}
+  </div>
+</section>
+
+<section class="card flush" id="timeline">
+  <div class="hd">
+    <h2>Agent timeline</h2>
+    <span class="pill count">{{ events|length }}</span>
+    <span class="grow"></span>
+    <form class="filters" method="get" action="/#timeline">
+      <input name="agent" list="agents" placeholder="Agent (source or target)" value="{{ filters.agent }}" aria-label="agent">
+      <datalist id="agents">{% for a in ov.agents %}<option value="{{ a }}">{% endfor %}<option value="human"></datalist>
+      <select name="type" aria-label="event type">
+        <option value="">Any type</option>
+        {% for t in ["escalation", "action", "decision", "observation"] %}
+        <option value="{{ t }}" {% if filters.type == t %}selected{% endif %}>{{ t|capitalize }}</option>
+        {% endfor %}
+      </select>
+      <select name="phase" aria-label="phase">
+        <option value="">Any phase</option>
+        {% for p in ["Pending", "Approved", "Resolved", "Forwarded", "Rejected", "Failed"] %}
+        <option value="{{ p }}" {% if filters.phase == p %}selected{% endif %}>{{ p }}</option>
+        {% endfor %}
+      </select>
+      <button type="submit" class="sm primary">Filter</button>
+      {% if filters.agent or filters.type or filters.phase %}<a class="btn sm" href="/#timeline">Reset</a>{% endif %}
+    </form>
+  </div>
+  <div class="bd table-wrap">
+    <table>
+      <colgroup><col style="width:112px"><col style="width:128px"><col style="width:176px"><col><col style="width:156px"></colgroup>
+      <thead><tr><th class="nowrap">Time</th><th>Event</th><th>From → to</th><th>Summary · resource</th><th>Status</th></tr></thead>
+      <tbody>
+      {% for e in events %}
+      <tr>
+        <td class="nowrap"><a href="/events/{{ e.name }}">{{ when(e.when) }}</a></td>
+        <td>{{ event_type(e.spec.eventType) }}
+          {% if e.spec.result %}<div class="muted sub">{{ e.spec.result|replace("_", " ") }}</div>{% endif %}
+          {% if e.spec.severity %}<div class="sub"><span class="sev sev-{{ e.spec.severity }}">{{ e.spec.severity }}</span></div>{% endif %}</td>
+        <td>{{ e.spec.sourceAgent }}{% if e.spec.targetAgent %}<br><span class="muted">→ {{ e.spec.targetAgent }}</span>{% endif %}</td>
+        <td class="summary"><a class="clamp" href="/events/{{ e.name }}" title="{{ e.spec.summary }}">{{ e.spec.summary }}</a>
+          <div class="where"><span class="res">{{ e.resource or "cluster" }}</span>{% if e.e2e %} <span class="pill e2e">E2E</span>{% endif %}</div></td>
+        <td>{% if e.spec.eventType == "escalation" %}{% set label, cls = e.status_label %}<span class="badge {{ cls }}" title="phase: {{ e.phase }}">{{ label }}</span>{% endif %}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5"><div class="empty"><b>No matching events</b><span>{% if filters.agent or filters.type or filters.phase %}Try another filter.{% else %}No agent events in the last 72 hours.{% endif %}</span></div></td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+<script>
+  // Quick decisions from the overview: confirm what is being approved or rejected (no comment).
+  document.querySelectorAll("form.quick").forEach((f) => f.addEventListener("submit", (ev) => {
+    const verb = ev.submitter && ev.submitter.value === "reject" ? "Reject" : "Approve";
+    if (!confirm(verb + " this request?\n\n" + f.dataset.summary + "\n\n" + f.dataset.what +
+                 "\n\nUse Review to add a comment.")) ev.preventDefault();
+  }));
+</script>
+<p class="footnote">Agent events are kept for 72 hours. Older history: Log Analytics (ContainerLogV2, agents namespace) and the orchestrator's incident log.</p>
+{% endblock %}

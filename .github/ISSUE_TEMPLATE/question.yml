@@ -1,0 +1,11 @@
+name: Question
+description: How do I ...? Something unclear in the docs.
+labels: [question]
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: Question
+      description: What are you trying to do, and what did you try? Remove IDs, IPs and domain names.
+    validations:
+      required: true

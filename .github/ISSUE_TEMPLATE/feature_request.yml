@@ -1,0 +1,32 @@
+name: Feature request
+description: A new agent rule, guardrail, integration or improvement.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What operational situation is not handled well today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: What should happen? For an agent rule, say what it observes, what it decides, and whether it needs approval.
+    validations:
+      required: true
+  - type: dropdown
+    id: risk
+    attributes:
+      label: Is the proposed action destructive or hard to reverse?
+      options:
+        - "No: reversible, the agent may act on its own"
+        - "Yes: it must need a human's approval"
+        - "Not an agent action"
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered

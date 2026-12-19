@@ -1,0 +1,26 @@
+{# Small shared pieces: event-type label with icon, timestamp cell. #}
+{% macro type_icon(kind) -%}
+{%- if kind == "escalation" -%}
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9L1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/></svg>
+{%- elif kind == "action" -%}
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg>
+{%- elif kind == "decision" -%}
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M6 8.5v3a4 4 0 004 4h5.5M8.5 6h7"/></svg>
+{%- else -%}
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 12S5.5 5 12 5s10.5 7 10.5 7-4 7-10.5 7S1.5 12 1.5 12z"/><circle cx="12" cy="12" r="3"/></svg>
+{%- endif -%}
+{%- endmacro %}
+
+{% macro event_type(kind) -%}
+<span class="type t-{{ kind }}">{{ type_icon(kind) }}{{ kind }}</span>
+{%- endmacro %}
+
+{% macro when(iso) -%}
+{%- if iso -%}<span class="when" title="{{ iso }}"><b>{{ iso[11:19] }}</b><small>{{ iso[0:10] }} UTC</small></span>{%- endif -%}
+{%- endmacro %}
+
+{% macro resource(r) -%}
+{%- set parts = (r or "").split("/") -%}
+{%- if parts|length > 1 -%}<span class="res"><small>{{ parts[0] }}</small>{{ parts[1:]|join("/") }}</span>
+{%- else -%}<span class="res">{{ r or "cluster" }}</span>{%- endif -%}
+{%- endmacro %}

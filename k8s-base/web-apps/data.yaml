@@ -1,0 +1,222 @@
+# Stateful tier: DocumentDB (MongoDB-compatible, orders) and RabbitMQ (order queue).
+# Both persist to Premium SSD PVCs and are marked agents.io/protected: agents take
+# no destructive action on them, and PVC deletion always requires human approval.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: documentdb
+  namespace: web-apps
+  labels:
+    app: documentdb
+  annotations:
+    agents.io/protected: "true"
+    agents.io/owner-channel: "#store-team"
+spec:
+  serviceName: documentdb
+  replicas: 1
+  selector:
+    matchLabels:
+      app: documentdb
+  template:
+    metadata:
+      labels:
+        app: documentdb
+    spec:
+      enableServiceLinks: false
+      nodeSelector:
+        role: workload
+      containers:
+        - name: documentdb
+          image: ghcr.io/documentdb/documentdb/documentdb-local:pg17-0.112.0
+          args: ["--data-path", "/data/pgdata"] # subdir: a fresh disk contains lost+found
+          env:
+            - name: SKIP_INIT_DATA
+              value: "true"
+            - name: USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: store-db
+                  key: username
+            - name: PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: store-db
+                  key: password
+          ports:
+            - containerPort: 10260
+              name: documentdb
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 1Gi
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: kv-secrets
+              mountPath: /mnt/kv-secrets
+              readOnly: true
+          startupProbe:
+            tcpSocket:
+              port: 10260
+            failureThreshold: 60
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: 10260
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            tcpSocket:
+              port: 10260
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 3
+      volumes:
+        - name: kv-secrets
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: store-kv
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        annotations:
+          agents.io/protected: "true"
+      spec:
+        storageClassName: managed-csi-premium
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 16Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: documentdb
+  namespace: web-apps
+spec:
+  selector:
+    app: documentdb
+  ports:
+    - port: 10260
+      targetPort: 10260
+      name: documentdb
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: rabbitmq
+  namespace: web-apps
+  labels:
+    app: rabbitmq
+  annotations:
+    agents.io/protected: "true"
+    agents.io/owner-channel: "#store-team"
+spec:
+  serviceName: rabbitmq
+  replicas: 1
+  selector:
+    matchLabels:
+      app: rabbitmq
+  template:
+    metadata:
+      labels:
+        app: rabbitmq
+    spec:
+      nodeSelector:
+        role: workload
+      securityContext:
+        fsGroup: 101 # rabbitmq group in the official alpine image
+      containers:
+        - name: rabbitmq
+          image: rabbitmq:4.3.2-management-alpine
+          env:
+            - name: RABBITMQ_DEFAULT_USER
+              valueFrom:
+                secretKeyRef:
+                  name: store-mq
+                  key: username
+            - name: RABBITMQ_DEFAULT_PASS
+              valueFrom:
+                secretKeyRef:
+                  name: store-mq
+                  key: password
+          ports:
+            - containerPort: 5672
+              name: amqp
+            - containerPort: 15672
+              name: management
+            - containerPort: 15692
+              name: prometheus
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 512Mi
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/rabbitmq
+            - name: kv-secrets
+              mountPath: /mnt/kv-secrets
+              readOnly: true
+          startupProbe:
+            tcpSocket:
+              port: 5672
+            failureThreshold: 30
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          readinessProbe:
+            tcpSocket:
+              port: 5672
+            periodSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            tcpSocket:
+              port: 5672
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            failureThreshold: 3
+      volumes:
+        - name: kv-secrets
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: store-kv
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        annotations:
+          agents.io/protected: "true"
+      spec:
+        storageClassName: managed-csi-premium
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 8Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rabbitmq
+  namespace: web-apps
+  labels:
+    app: rabbitmq
+spec:
+  selector:
+    app: rabbitmq
+  ports:
+    - name: amqp
+      port: 5672
+      targetPort: 5672
+    - name: management
+      port: 15672
+      targetPort: 15672
+    - name: prometheus
+      port: 15692
+      targetPort: 15692

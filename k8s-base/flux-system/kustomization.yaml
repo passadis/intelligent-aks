@@ -1,0 +1,10 @@
+# Root of the GitOps tree. Terraform (modules/aks/flux.tf) points the AKS Flux
+# extension at this directory; it is the only path Flux is bootstrapped with.
+# Add new layers (monitoring, web-apps, agents) as Flux Kustomizations here.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - infrastructure.yaml
+  - monitoring.yaml
+  - web-apps.yaml
+  - agents.yaml

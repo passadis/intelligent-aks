@@ -1,0 +1,84 @@
+# Continuous synthetic traffic: virtual customers place orders, virtual workers
+# complete them.
+#
+# ON/OFF SWITCH: set `replicas: 0` on both Deployments below (or change
+# ORDERS_PER_HOUR to tune the rate) and push; Flux applies it within ~2 minutes.
+# Don't `kubectl scale` them: Flux reverts manual changes on its next sync.
+# Agents never scale these (scaling-strategy: off, min-replicas 0).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: virtual-customer
+  namespace: web-apps
+  labels:
+    app: virtual-customer
+  annotations:
+    agents.io/min-replicas: "0"
+    agents.io/max-replicas: "1"
+    agents.io/scaling-strategy: "off"
+    agents.io/owner-channel: "#store-team"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: virtual-customer
+  template:
+    metadata:
+      labels:
+        app: virtual-customer
+    spec:
+      nodeSelector:
+        role: workload
+      containers:
+        - name: virtual-customer
+          image: ghcr.io/azure-samples/aks-store-demo/virtual-customer:2.2.0
+          env:
+            - name: ORDER_SERVICE_URL
+              value: http://order-service:3000/
+            - name: ORDERS_PER_HOUR
+              value: "600"
+          resources:
+            requests:
+              cpu: 5m
+              memory: 8Mi
+            limits:
+              memory: 32Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: virtual-worker
+  namespace: web-apps
+  labels:
+    app: virtual-worker
+  annotations:
+    agents.io/min-replicas: "0"
+    agents.io/max-replicas: "1"
+    agents.io/scaling-strategy: "off"
+    agents.io/owner-channel: "#store-team"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: virtual-worker
+  template:
+    metadata:
+      labels:
+        app: virtual-worker
+    spec:
+      nodeSelector:
+        role: workload
+      containers:
+        - name: virtual-worker
+          image: ghcr.io/azure-samples/aks-store-demo/virtual-worker:2.2.0
+          env:
+            - name: MAKELINE_SERVICE_URL
+              value: http://makeline-service:3001
+            - name: ORDERS_PER_HOUR
+              value: "600"
+          resources:
+            requests:
+              cpu: 5m
+              memory: 8Mi
+            limits:
+              memory: 32Mi

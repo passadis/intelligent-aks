@@ -1,0 +1,94 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pod-health-agent
+  annotations:
+    agents.io/protected: "true" # agents never remediate themselves
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate # single active loop; avoids two agents acting at once during rollout
+  selector:
+    matchLabels:
+      app: pod-health-agent
+  template:
+    metadata:
+      labels:
+        app: pod-health-agent
+        app.kubernetes.io/name: pod-health-agent
+        app.kubernetes.io/part-of: intelligent-aks
+    spec:
+      serviceAccountName: pod-health-agent
+      nodeSelector:
+        role: agent
+      tolerations:
+        - key: role
+          operator: Equal
+          value: agent
+          effect: NoSchedule
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: agent
+          image: pod-health-agent
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef:
+                name: pod-health-agent-config
+          env:
+            - name: AGENT_NAME
+              value: pod-health-agent
+            - name: METRICS_PORT
+              value: "9000"
+          ports:
+            - name: health
+              containerPort: 8080
+            - name: metrics
+              containerPort: 9000
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            initialDelaySeconds: 20
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: secrets
+              mountPath: /mnt/secrets
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: secrets
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: pod-health-agent-kv

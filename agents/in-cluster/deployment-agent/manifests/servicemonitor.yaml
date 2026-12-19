@@ -1,0 +1,12 @@
+# agents_* metrics (actions, rollouts monitored, blocked deploys, rollout error rate/p99) for Grafana.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: deployment-agent
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: deployment-agent
+  endpoints:
+    - port: metrics
+      interval: 30s

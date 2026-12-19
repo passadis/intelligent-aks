@@ -1,0 +1,12 @@
+# Settings for the runner Jobs (envFrom). No secrets: the Container Apps agents are internal (VNet).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: e2e-runner
+  namespace: e2e
+data:
+  E2E_IMAGE_REPO: "${ACR_LOGIN_SERVER}/integration-tests" # run.sh adds the tag
+  E2E_NAMESPACE: "web-apps"
+  ORCHESTRATOR_URL: "https://${ORCHESTRATOR_AGENT_APP}.${ACA_DEFAULT_DOMAIN}"
+  NODE_POOL_URL: "https://${NODE_POOL_AGENT_APP}.${ACA_DEFAULT_DOMAIN}"
+  SECURITY_URL: "https://${SECURITY_AGENT_APP}.${ACA_DEFAULT_DOMAIN}"

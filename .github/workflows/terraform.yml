@@ -1,0 +1,182 @@
+# Terraform for the dev environment, authenticated to Azure with GitHub OIDC (no stored credentials).
+#   pull_request -> fmt / validate / plan; a summary (resource addresses + counts) is posted as a PR comment
+#   push to main -> plan, then plan + apply in the `dev` GitHub environment (deployments from main only).
+#                   Add a required reviewer to the `dev` environment to gate the apply.
+#   workflow_dispatch -> same as push (deploy-agents.yml dispatches it after bumping Container Apps images)
+#
+# The repository is public, so its logs, comments and artifacts are too:
+#   * environment values come from repository secrets (GitHub masks them in logs):
+#       AZURE_CLIENT_ID / AZURE_TENANT_ID / AZURE_SUBSCRIPTION_ID - the identity (terraform/bootstrap/github-oidc.ps1)
+#       TF_BACKEND_CONFIG - backend settings in HCL, one name = "value" per line (resource_group_name,
+#                           storage_account_name, container_name, key)
+#       TF_VARS           - the environment's tfvars (HCL); its quoted values (8+ characters) are masked as well
+#   * no plan artifact (a saved plan holds every variable value): the apply job plans again and applies that
+#   * pull requests from forks get no Azure access (the jobs are skipped)
+name: terraform
+
+on:
+  pull_request:
+    paths:
+      - "terraform/**"
+      - ".github/workflows/terraform.yml"
+  push:
+    branches: [main]
+    paths:
+      - "terraform/**"
+      - ".github/workflows/terraform.yml"
+  workflow_dispatch:
+    inputs:
+      reason:
+        description: Why this run was started
+        required: false
+        default: manual
+
+permissions:
+  contents: read
+
+# one Terraform run per environment at a time; never cancel an apply halfway
+concurrency:
+  group: terraform-dev
+  cancel-in-progress: false
+
+env:
+  TF_ENV: dev
+  TF_VERSION: 1.15.2
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+  ARM_USE_OIDC: "true"
+  ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+  ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+  ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+defaults:
+  run:
+    shell: bash
+    working-directory: terraform
+
+jobs:
+  plan:
+    name: plan (dev)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+    # forks get no secrets and no OIDC token: skip instead of failing
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    outputs:
+      changes: ${{ steps.plan.outputs.changes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: environment settings (masked)
+        env:
+          TF_VARS: ${{ secrets.TF_VARS }}
+          TF_BACKEND_CONFIG: ${{ secrets.TF_BACKEND_CONFIG }}
+        run: |
+          [ -n "$TF_VARS" ] && [ -n "$TF_BACKEND_CONFIG" ] || { echo "::error::secrets TF_VARS and TF_BACKEND_CONFIG are required"; exit 1; }
+          # mask every quoted value of 8+ characters (IDs, names, CIDRs) and every backend value before anything prints them
+          grep -oE '"[^"]{8,}"' <<<"$TF_VARS" | tr -d '"' | sort -u | while read -r v; do echo "::add-mask::$v"; done
+          sed -n 's/^[^=]*=[[:space:]]*"\{0,1\}\([^"]*\)"\{0,1\}[[:space:]]*$/\1/p' <<<"$TF_BACKEND_CONFIG" | while read -r v; do [ -n "$v" ] && echo "::add-mask::$v"; done
+          printf '%s\n' "$TF_VARS" > "$RUNNER_TEMP/env.tfvars"
+          printf '%s\n' "$TF_BACKEND_CONFIG" > "$RUNNER_TEMP/backend.hcl"
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: fmt
+        run: terraform fmt -check -recursive -diff
+
+      - name: init
+        run: terraform init -backend-config="$RUNNER_TEMP/backend.hcl" -lockfile=readonly
+
+      - name: validate
+        run: terraform validate -no-color
+
+      - name: plan
+        id: plan
+        run: |
+          set +e
+          terraform plan -var-file="$RUNNER_TEMP/env.tfvars" -out=tfplan -lock-timeout=10m \
+            -detailed-exitcode -no-color > plan.log 2>&1
+          rc=$?
+          set -e
+          cat plan.log
+          [ "$rc" -eq 1 ] && exit 1
+          if [ "$rc" -eq 2 ]; then echo "changes=true" >> "$GITHUB_OUTPUT"; else echo "changes=false" >> "$GITHUB_OUTPUT"; fi
+          # summary only: resource addresses and counts (comments and step summaries are not masked)
+          # resource addresses can carry IDs as for_each keys: redact GUIDs and IPs
+          terraform show -no-color tfplan | grep -E '^\s*# .* (will|must) be|^Plan:|^No changes' \
+            | sed -E 's/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/<id>/g; s/([0-9]{1,3}\.){3}[0-9]{1,3}(\/[0-9]+)?/<ip>/g' > plan.txt || true
+          rm -f tfplan
+          {
+            echo "### Terraform plan (${TF_ENV})"
+            echo '```'
+            cat plan.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: comment plan on PR
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const fs = require('fs');
+            const marker = '<!-- terraform-plan-dev -->';
+            let plan = fs.readFileSync('terraform/plan.txt', 'utf8');
+            const limit = 60000;
+            if (plan.length > limit) plan = plan.slice(0, limit) + '\n... (truncated)';
+            const summary = (plan.match(/^(Plan:.*|No changes.*)$/m) || ['(no summary)'])[0];
+            const body = `${marker}\n### Terraform plan: \`dev\`\n**${summary}**\n\n<details><summary>Changed resources</summary>\n\n\`\`\`\n${plan}\n\`\`\`\n</details>\n\nAttribute values are in the (masked) workflow log only. Commit ${context.sha.slice(0, 7)} · [run](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})`;
+            const { data: comments } = await github.rest.issues.listComments({ ...context.repo, issue_number: context.issue.number, per_page: 100 });
+            const mine = comments.find(c => c.body && c.body.startsWith(marker));
+            if (mine) await github.rest.issues.updateComment({ ...context.repo, comment_id: mine.id, body });
+            else await github.rest.issues.createComment({ ...context.repo, issue_number: context.issue.number, body });
+
+
+  apply:
+    name: apply (dev)
+    needs: plan
+    if: github.event_name != 'pull_request' && needs.plan.outputs.changes == 'true'
+    runs-on: ubuntu-24.04
+    # OIDC subject environment:dev; a required reviewer on the environment (where the GitHub plan allows) gates here
+    environment: dev
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: environment settings (masked)
+        env:
+          TF_VARS: ${{ secrets.TF_VARS }}
+          TF_BACKEND_CONFIG: ${{ secrets.TF_BACKEND_CONFIG }}
+        run: |
+          [ -n "$TF_VARS" ] && [ -n "$TF_BACKEND_CONFIG" ] || { echo "::error::secrets TF_VARS and TF_BACKEND_CONFIG are required"; exit 1; }
+          # mask every quoted value of 8+ characters (IDs, names, CIDRs) and every backend value before anything prints them
+          grep -oE '"[^"]{8,}"' <<<"$TF_VARS" | tr -d '"' | sort -u | while read -r v; do echo "::add-mask::$v"; done
+          sed -n 's/^[^=]*=[[:space:]]*"\{0,1\}\([^"]*\)"\{0,1\}[[:space:]]*$/\1/p' <<<"$TF_BACKEND_CONFIG" | while read -r v; do [ -n "$v" ] && echo "::add-mask::$v"; done
+          printf '%s\n' "$TF_VARS" > "$RUNNER_TEMP/env.tfvars"
+          printf '%s\n' "$TF_BACKEND_CONFIG" > "$RUNNER_TEMP/backend.hcl"
+
+      # the first-deployment scripts (terraform_data.platform_secrets / agent_images) use the Azure CLI
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: init
+        run: terraform init -backend-config="$RUNNER_TEMP/backend.hcl" -lockfile=readonly
+
+      - name: plan + apply
+        run: |
+          terraform plan -var-file="$RUNNER_TEMP/env.tfvars" -out=tfplan -lock-timeout=10m -no-color
+          terraform apply -no-color -lock-timeout=10m tfplan

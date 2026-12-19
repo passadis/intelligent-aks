@@ -1,0 +1,94 @@
+# F5 NGINX Ingress Controller (nginx/kubernetes-ingress), the maintained NGINX
+# controller. The community kubernetes/ingress-nginx project was retired in March 2026.
+#
+# ${INGRESS_RESOURCE_GROUP} / ${INGRESS_PIP_NAME} are substituted by the Flux
+# Kustomization (postBuild.substitute) from Terraform outputs: the static public IP
+# lives in the main resource group and the DNS zone's @ and * records alias it.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: nginx-ingress
+  namespace: ingress
+spec:
+  interval: 30m
+  chart:
+    spec:
+      chart: nginx-ingress
+      version: "2.9.x"
+      sourceRef:
+        kind: HelmRepository
+        name: nginx-stable
+        namespace: ingress
+      interval: 12h
+  install:
+    crds: CreateReplace
+    remediation:
+      retries: 3
+  upgrade:
+    crds: CreateReplace
+    remediation:
+      retries: 3
+      remediateLastFailure: true
+  values:
+    controller:
+      kind: deployment
+      replicaCount: 2
+
+      ingressClass:
+        name: nginx
+        create: true
+        setAsDefaultIngress: true
+
+      enableCustomResources: true
+      enableSnippets: false
+      enableLatencyMetrics: true # upstream latency histograms for dashboards / agents
+      healthStatus: true
+      healthStatusURI: /nginx-health
+      telemetryReporting:
+        enable: false
+
+      # NOTE: this file goes through Flux postBuild substitution; never put NGINX
+      # "$variables" (e.g. a custom log-format) here, Flux would substitute them.
+      config:
+        entries:
+          server-tokens: "false"
+          hsts: "true"
+          hsts-max-age: "31536000"
+
+      resources:
+        requests:
+          cpu: 200m
+          memory: 256Mi
+        limits:
+          memory: 512Mi
+
+      podDisruptionBudget:
+        enabled: true
+        minAvailable: 1
+
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: topology.kubernetes.io/zone
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: nginx-ingress
+
+      nodeSelector:
+        role: workload
+
+      service:
+        type: LoadBalancer
+        externalTrafficPolicy: Local # preserve client IPs
+        annotations:
+          service.beta.kubernetes.io/azure-load-balancer-resource-group: ${INGRESS_RESOURCE_GROUP}
+          service.beta.kubernetes.io/azure-pip-name: ${INGRESS_PIP_NAME}
+
+    prometheus:
+      create: true
+      port: 9113
+      scheme: http
+      service:
+        create: true # scraped by kube-prometheus-stack (Step 5)

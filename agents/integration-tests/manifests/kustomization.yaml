@@ -1,0 +1,16 @@
+# Integration-test runner (Step 19): identity, least-privilege RBAC and settings only (namespace e2e,
+# from k8s-base/namespaces). No workload runs here: run.sh starts the scenarios as Jobs on demand
+# (integration-tests.yml, or by hand).
+# Applied by the Flux Kustomization "integration-tests" (k8s-base/flux-system/agents.yaml), which
+# substitutes ${ACR_LOGIN_SERVER} and the Container Apps names/domain.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+labels:
+  - pairs:
+      app.kubernetes.io/name: e2e-runner
+      app.kubernetes.io/part-of: intelligent-aks
+    includeSelectors: false
+resources:
+  - serviceaccount.yaml
+  - rbac.yaml
+  - configmap.yaml

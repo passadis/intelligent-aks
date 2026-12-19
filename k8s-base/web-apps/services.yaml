@@ -1,0 +1,288 @@
+# Backend services: order-service (Node.js, API -> RabbitMQ), makeline-service (Go,
+# queue -> DocumentDB), product-service (Rust, product catalog).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: order-service
+  namespace: web-apps
+  labels:
+    app: order-service
+  annotations:
+    agents.io/min-replicas: "2"
+    agents.io/max-replicas: "10"
+    agents.io/auto-rollback: "true"
+    agents.io/scaling-strategy: "conservative"
+    agents.io/owner-channel: "#store-team"
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: order-service
+  template:
+    metadata:
+      labels:
+        app: order-service
+    spec:
+      nodeSelector:
+        role: workload
+      initContainers:
+        - name: wait-for-rabbitmq
+          image: busybox:1.37.0
+          command: ["sh", "-c", "until nc -z rabbitmq 5672; do echo waiting for rabbitmq; sleep 2; done"]
+          resources:
+            requests:
+              cpu: 5m
+              memory: 16Mi
+            limits:
+              memory: 32Mi
+      containers:
+        - name: order-service
+          image: ghcr.io/azure-samples/aks-store-demo/order-service:2.2.0
+          ports:
+            - containerPort: 3000
+              name: http
+          env:
+            - name: ORDER_QUEUE_HOSTNAME
+              value: rabbitmq
+            - name: ORDER_QUEUE_PORT
+              value: "5672"
+            - name: ORDER_QUEUE_NAME
+              value: orders
+            - name: FASTIFY_ADDRESS
+              value: "0.0.0.0"
+            - name: ORDER_QUEUE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: store-mq
+                  key: username
+            - name: ORDER_QUEUE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: store-mq
+                  key: password
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+            limits:
+              memory: 256Mi
+          volumeMounts:
+            - name: kv-secrets
+              mountPath: /mnt/kv-secrets
+              readOnly: true
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            failureThreshold: 10
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            periodSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            periodSeconds: 10
+            failureThreshold: 5
+      volumes:
+        - name: kv-secrets
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: store-kv
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: order-service
+  namespace: web-apps
+spec:
+  selector:
+    app: order-service
+  ports:
+    - name: http
+      port: 3000
+      targetPort: 3000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: makeline-service
+  namespace: web-apps
+  labels:
+    app: makeline-service
+  annotations:
+    agents.io/min-replicas: "1"
+    agents.io/max-replicas: "4"
+    agents.io/auto-rollback: "true"
+    agents.io/scaling-strategy: "conservative"
+    agents.io/owner-channel: "#store-team"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: makeline-service
+  template:
+    metadata:
+      labels:
+        app: makeline-service
+    spec:
+      nodeSelector:
+        role: workload
+      containers:
+        - name: makeline-service
+          image: ghcr.io/azure-samples/aks-store-demo/makeline-service:2.2.0
+          ports:
+            - containerPort: 3001
+              name: http
+          env:
+            - name: ORDER_QUEUE_URI
+              value: amqp://rabbitmq:5672
+            - name: ORDER_QUEUE_NAME
+              value: orders
+            - name: ORDER_QUEUE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: store-mq
+                  key: username
+            - name: ORDER_QUEUE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: store-mq
+                  key: password
+            - name: ORDER_DB_URI
+              value: mongodb://documentdb:10260/?tls=true&tlsAllowInvalidCertificates=true
+            - name: ORDER_DB_NAME
+              value: orderdb
+            - name: ORDER_DB_COLLECTION_NAME
+              value: orders
+            - name: ORDER_DB_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: store-db
+                  key: username
+            - name: ORDER_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: store-db
+                  key: password
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          volumeMounts:
+            - name: kv-secrets
+              mountPath: /mnt/kv-secrets
+              readOnly: true
+          startupProbe:
+            httpGet:
+              path: /liveness
+              port: 3001
+            failureThreshold: 20
+            periodSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 3001
+            periodSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /liveness
+              port: 3001
+            periodSeconds: 10
+            failureThreshold: 5
+      volumes:
+        - name: kv-secrets
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: store-kv
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: makeline-service
+  namespace: web-apps
+spec:
+  selector:
+    app: makeline-service
+  ports:
+    - name: http
+      port: 3001
+      targetPort: 3001
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: product-service
+  namespace: web-apps
+  labels:
+    app: product-service
+  annotations:
+    agents.io/min-replicas: "2"
+    agents.io/max-replicas: "8"
+    agents.io/auto-rollback: "true"
+    agents.io/scaling-strategy: "conservative"
+    agents.io/owner-channel: "#store-team"
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: product-service
+  template:
+    metadata:
+      labels:
+        app: product-service
+    spec:
+      nodeSelector:
+        role: workload
+      containers:
+        - name: product-service
+          image: ghcr.io/azure-samples/aks-store-demo/product-service:2.2.0
+          ports:
+            - containerPort: 3002
+              name: http
+          env:
+            - name: AI_SERVICE_URL
+              value: http://ai-service:5001/ # optional AI features; not deployed
+          resources:
+            requests:
+              cpu: 25m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 3002
+            periodSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 3002
+            periodSeconds: 10
+            failureThreshold: 5
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: product-service
+  namespace: web-apps
+spec:
+  selector:
+    app: product-service
+  ports:
+    - name: http
+      port: 3002
+      targetPort: 3002

@@ -1,0 +1,24 @@
+# Scaling Agent. Applied by the Flux Kustomization "agent-scaling"
+# (k8s-base/flux-system/agents.yaml), which substitutes ${ACR_LOGIN_SERVER},
+# ${DNS_ZONE} and the Key Vault settings.
+# CI (deploy-agents.yml) bumps newTag.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: agents
+labels:
+  - pairs:
+      app.kubernetes.io/name: scaling-agent
+      app.kubernetes.io/part-of: intelligent-aks
+    includeSelectors: false
+resources:
+  - serviceaccount.yaml
+  - configmap.yaml
+  - secretproviderclass.yaml
+  - deployment.yaml
+  - service.yaml
+  - pdb.yaml
+  - servicemonitor.yaml
+images:
+  - name: scaling-agent
+    newName: ${ACR_LOGIN_SERVER}/scaling-agent
+    newTag: "5c46bab"

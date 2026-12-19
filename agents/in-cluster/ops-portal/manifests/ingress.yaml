@@ -1,0 +1,28 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ops-portal
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    # Entra session cookies are large: room for oauth2-proxy's response headers
+    nginx.org/proxy-buffer-size: "16k"
+    nginx.org/proxy-buffers: "8 16k"
+    # admin chat: one question can take several Claude calls with tools
+    nginx.org/proxy-read-timeout: "180s"
+spec:
+  ingressClassName: nginx
+  tls:
+    - secretName: ops-portal-tls
+      hosts:
+        - "ops.${DNS_ZONE}"
+  rules:
+    - host: "ops.${DNS_ZONE}"
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: ops-portal
+                port:
+                  number: 80

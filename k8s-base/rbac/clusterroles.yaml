@@ -1,0 +1,234 @@
+# ---------------------------------------------------------------------------
+# agent-reader: observe workloads, nodes and metrics. Bound cluster-wide.
+# ---------------------------------------------------------------------------
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: agent-reader
+  labels:
+    app.kubernetes.io/part-of: intelligent-aks
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "events", "nodes", "namespaces", "services"]
+    verbs: ["get", "list", "watch"] # services: request rate per Deployment (Scaling Agent)
+  - apiGroups: ["apps"]
+    resources: ["deployments", "replicasets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["events.k8s.io"]
+    resources: ["events"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["autoscaling"]
+    resources: ["horizontalpodautoscalers"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["metrics.k8s.io"]
+    resources: ["pods", "nodes"]
+    verbs: ["get", "list"]
+  - apiGroups: ["apiextensions.k8s.io"]
+    resources: ["customresourcedefinitions"]
+    verbs: ["get", "list", "watch"] # kopf resource discovery (and the AgentEvent CRD, Step 10)
+---
+# ---------------------------------------------------------------------------
+# agent-writer: non-destructive remediation on workloads. Bound per watched
+# namespace via RoleBinding (never cluster-wide).
+# ---------------------------------------------------------------------------
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: agent-writer
+  labels:
+    app.kubernetes.io/part-of: intelligent-aks
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments", "deployments/scale"]
+    verbs: ["patch", "update"]
+  - apiGroups: ["autoscaling"]
+    resources: ["horizontalpodautoscalers"]
+    verbs: ["patch", "update"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+  - apiGroups: ["events.k8s.io"]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["delete"]
+---
+# ---------------------------------------------------------------------------
+# agent-node-maintainer: cordon / drain nodes (Pod Health Agent only).
+# Split out of agent-writer so only the agent that needs node actions gets them.
+# Node events are recorded in the "default" namespace, hence cluster-wide event create.
+# ---------------------------------------------------------------------------
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: agent-node-maintainer
+  labels:
+    app.kubernetes.io/part-of: intelligent-aks
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["patch"]
+  - apiGroups: [""]
+    resources: ["pods/eviction"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+  - apiGroups: ["events.k8s.io"]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+  - apiGroups: ["policy"]
+    resources: ["poddisruptionbudgets"]
+    verbs: ["get", "list", "watch"]
+---
+# ---------------------------------------------------------------------------
+# agent-events: create / watch / handle AgentEvents (agents.io), the inter-agent
+# channel. Bound only in the `agents` namespace, where AgentEvents live.
+# Core events: kopf reports handler failures on the AgentEvent itself.
+# ---------------------------------------------------------------------------
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: agent-events
+  labels:
+    app.kubernetes.io/part-of: intelligent-aks
+rules:
+  - apiGroups: ["agents.io"]
+    resources: ["agentevents"]
+    verbs: ["get", "list", "watch", "create", "patch", "delete"]
+  - apiGroups: ["agents.io"]
+    resources: ["agentevents/status"]
+    verbs: ["get", "patch", "update"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+---
+# ---------------------------------------------------------------------------
+# ops-portal: read AgentEvents, record approval decisions (status only).
+# Bound in the `agents` namespace.
+# ---------------------------------------------------------------------------
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: ops-portal
+  labels:
+    app.kubernetes.io/part-of: intelligent-aks
+rules:
+  - apiGroups: ["agents.io"]
+    resources: ["agentevents"]
+    verbs: ["get", "list", "watch", "create"] # create: admin-chat proposals for the orchestrator (Step 18)
+  - apiGroups: ["agents.io"]
+    resources: ["agentevents/status"]
+    verbs: ["get", "patch"]
+---
+# ---------------------------------------------------------------------------
+# agentevents-view: lets every user with the built-in `view` role (and above)
+# run `kubectl get agentevents`.
+# ---------------------------------------------------------------------------
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: agentevents-view
+  labels:
+    app.kubernetes.io/part-of: intelligent-aks
+    rbac.authorization.k8s.io/aggregate-to-view: "true"
+rules:
+  - apiGroups: ["agents.io"]
+    resources: ["agentevents"]
+    verbs: ["get", "list", "watch"]
+---
+# ---------------------------------------------------------------------------
+# agent-infra: broader read + infra remediation for out-of-cluster agents
+# (Node Pool, Security, Orchestrator). Bound to their Entra managed identities
+# once those identities exist (Steps 13–15). Still no secrets read, no PVC
+# delete, no RBAC write, no NetworkPolicy write: those require human approval.
+# ---------------------------------------------------------------------------
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: agent-infra
+  labels:
+    app.kubernetes.io/part-of: intelligent-aks
+aggregationRule:
+  clusterRoleSelectors:
+    - matchLabels:
+        agents.io/aggregate-to-infra: "true"
+rules: [] # filled by aggregation
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: agent-infra-base
+  labels:
+    app.kubernetes.io/part-of: intelligent-aks
+    agents.io/aggregate-to-infra: "true"
+rules:
+  - apiGroups: [""]
+    resources:
+      - pods
+      - pods/log
+      - events
+      - nodes
+      - namespaces
+      - services
+      - endpoints
+      - serviceaccounts
+      - persistentvolumeclaims
+      - persistentvolumes
+      - resourcequotas
+      - limitranges
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "replicasets", "statefulsets", "daemonsets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["autoscaling"]
+    resources: ["horizontalpodautoscalers"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["batch"]
+    resources: ["jobs", "cronjobs"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses", "networkpolicies", "ingressclasses"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["roles", "rolebindings", "clusterroles", "clusterrolebindings"]
+    verbs: ["get", "list", "watch"] # RBAC drift detection (Security Agent)
+  - apiGroups: ["policy"]
+    resources: ["poddisruptionbudgets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["metrics.k8s.io"]
+    resources: ["pods", "nodes"]
+    verbs: ["get", "list"]
+  - apiGroups: ["cert-manager.io"]
+    resources: ["certificates", "certificaterequests", "issuers", "clusterissuers"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["k8s.nginx.org"]
+    resources: ["virtualservers", "virtualserverroutes"]
+    verbs: ["get", "list", "watch"] # TLS hosts outside Ingresses (Security Agent)
+  - apiGroups: ["kustomize.toolkit.fluxcd.io"]
+    resources: ["kustomizations"]
+    verbs: ["get", "list", "watch"] # Flux inventory = what Git applied (RBAC drift)
+  # remediation
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["patch"] # cordon / uncordon
+  - apiGroups: [""]
+    resources: ["pods/eviction"]
+    verbs: ["create"] # drain
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+  - apiGroups: ["events.k8s.io"]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+  - apiGroups: ["cert-manager.io"]
+    resources: ["certificates/status"]
+    verbs: ["patch", "update"] # trigger renewal (cmctl renew sets the Issuing condition)
+  # inter-agent channel (AgentEvent CRD)
+  - apiGroups: ["agents.io"]
+    resources: ["agentevents"]
+    verbs: ["get", "list", "watch", "create", "patch", "delete"]
+  - apiGroups: ["agents.io"]
+    resources: ["agentevents/status"]
+    verbs: ["get", "patch", "update"]
