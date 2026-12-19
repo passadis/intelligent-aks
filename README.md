@@ -1,4 +1,12 @@
-# Intelligent AKS
+<p align="center">
+  <a href="#tech-stack">
+    <img src="https://skillicons.dev/icons?i=azure,python,fastapi,githubactions,kubernetes,prometheus,docker&amp;theme=light" alt="Technology stack: Azure, Python, FastAPI, JavaScript, HTML, CSS, and PowerShell" />
+  </a>
+</p>
+
+
+
+<h1 align="center">Intelligent AKS</h1>
 
 An Azure Kubernetes Service cluster for containerized web applications, run by **agents** that watch,
 scale, heal and operate it. They act on their own for safe, reversible changes and ask a human for anything
