@@ -124,6 +124,17 @@ Optional settings, set with `azd env set NAME value` before `azd up` (or later, 
 The full list is at the top of [terraform/bootstrap/azd-preprovision.ps1](terraform/bootstrap/azd-preprovision.ps1).
 The Claude deployment's account needs no key: the orchestrator calls it with its managed identity.
 
+**If a step fails**, fix the cause and run `azd up` again: Terraform picks up where it stopped and the hooks
+are idempotent. A region can refuse new AKS clusters or Container Apps environments when it is short of
+capacity (`AKSCapacityHeavyUsage`, `ManagedEnvironmentCapacityHeavyUsageError`): run `azd down --force --purge`,
+pick another region with `azd env set AZURE_LOCATION <region>` and run `azd up` again. You need about
+20 vCPUs of `standardDSv5Family` quota in the region. A resource whose creation failed can stay behind in
+`rg-<project>-<env>` without being in the Terraform state; `azd down` then stops with *the Resource Group
+still contains Resources*: delete what it lists (`az resource delete --ids <id>`) and run `azd down` again.
+Key Vault names are global and a deleted vault keeps its name until it is purged: if `azd down` did not
+finish its purge, run `az keyvault purge -n kv-<project>-<env>-<suffix> --location <old region>` before
+deploying to another region (`az keyvault list-deleted` shows the name).
+
 **Remove everything** with `azd down`. The bootstrap resource group (`rg-<project>-shared`: state and App
 Insights) stays for the next `azd up`; delete it with `az group delete -n rg-<project>-shared`.
 

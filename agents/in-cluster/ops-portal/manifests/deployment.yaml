@@ -101,7 +101,8 @@ spec:
             - name: NOTIFY_SECRETS_DIR
               value: /mnt/secrets
             # admin chat (Step 18): Claude on Microsoft Foundry with this pod's workload identity
-            # (the ops portal Entra app, Cognitive Services User); empty FOUNDRY_BASE_URL = chat off
+            # (the ops portal Entra app, Cognitive Services User); empty FOUNDRY_BASE_URL = chat off.
+            # The substituted value carries its own quotes (k8s-base/flux-system/agents.yaml explains why)
             - name: FOUNDRY_BASE_URL
               value: "${FOUNDRY_BASE_URL}"
             - name: FOUNDRY_DEPLOYMENT

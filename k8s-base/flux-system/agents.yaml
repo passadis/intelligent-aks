@@ -111,7 +111,10 @@ spec:
       OPS_PORTAL_CLIENT_ID: "${OPS_PORTAL_CLIENT_ID}"
       APPROVERS_GROUP_ID: "${APPROVERS_GROUP_ID}"
       POD_CIDR: "${POD_CIDR}"
-      FOUNDRY_BASE_URL: "${FOUNDRY_BASE_URL}"
+      # Flux substitutes into re-serialized YAML, where "${VAR}" has lost its quotes: an empty value (LLM
+      # off) would become null, which this field rejects. Passing the quotes inside the value keeps it a
+      # string here and in the ops portal Deployment ("" or "https://...").
+      FOUNDRY_BASE_URL: '"${FOUNDRY_BASE_URL}"'
       FOUNDRY_DEPLOYMENT: "${FOUNDRY_DEPLOYMENT}"
       ACA_DEFAULT_DOMAIN: "${ACA_DEFAULT_DOMAIN}"
       ORCHESTRATOR_AGENT_APP: "${ORCHESTRATOR_AGENT_APP}"
