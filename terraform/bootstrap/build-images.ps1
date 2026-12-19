@@ -67,18 +67,21 @@ foreach ($name in $wanted.Keys) {
 if (-not $todo) { return }
 
 Write-Host "build-images: building $($todo.Count) image(s) in $Registry (ACR Tasks, a few minutes each)"
-# az streams the build log; on Windows a redirected stdout is cp1252 and non-ASCII log lines crash it
-$env:PYTHONIOENCODING = 'utf-8'
 $failed = $todo | ForEach-Object -ThrottleLimit $ThrottleLimit -Parallel {
   $img = "$($_.Name):$($_.Tag)"
   Write-Host "  building $img"
   # the build context is agents/: every image copies shared-contracts and the in-cluster framework.
-  # az acr build resolves a relative --file against the working directory, not the context: run it from agents/
+  # az acr build resolves a relative --file against the working directory, not the context: run it from agents/.
+  # --no-logs: az still waits for the run, but does not stream its log (on Windows, streaming non-ASCII
+  # log lines to a redirected stdout crashes az, and az ignores PYTHONIOENCODING)
   Set-Location $using:agents
-  $log = az acr build -r $using:Registry -t $img -f $_.Dockerfile . --only-show-errors 2>&1
-  if ($LASTEXITCODE -ne 0) {
-    $log | Select-Object -Last 40 | ForEach-Object { Write-Host "  [$img] $_" }
+  $out = az acr build -r $using:Registry -t $img -f $_.Dockerfile . --no-logs --only-show-errors `
+    --query '[runId, status]' -o tsv 2>&1
+  $runId, $status = "$out".Split([char[]]"`t`r`n ", [StringSplitOptions]::RemoveEmptyEntries)
+  if ($LASTEXITCODE -ne 0 -or $status -ne 'Succeeded') {
+    Write-Host "  [$img] $status $out"
+    Write-Host "  [$img] build log: az acr task logs -r $using:Registry --run-id $runId"
     $img
-  } else { Write-Host "  built $img" }
+  } else { Write-Host "  built $img ($runId)" }
 }
 if ($failed) { throw "build-images: failed: $($failed -join ', ')" }
