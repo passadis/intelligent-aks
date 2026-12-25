@@ -135,7 +135,12 @@ def test_trivy_scan_passes_registry_credentials_in_the_environment_only():
         runs.append((cmd, kw["env"]))
         return subprocess.CompletedProcess(cmd, 0, stdout=TRIVY_JSON, stderr="")
 
-    t = TrivyScanner(credentials=lambda reg: ("u", "secret-token") if reg.endswith("azurecr.io") else None, run=run)
+    def credentials_for_registry(reg):
+        if reg == "azurecr.io" or reg.endswith(".azurecr.io"):
+            return ("u", "secret-token")
+        return None
+
+    t = TrivyScanner(credentials=credentials_for_registry, run=run)
     assert t.scan("acr.azurecr.io/app@sha256:x", "acr.azurecr.io") == ["CVE-9"]
     cmd, env = runs[0]
     assert "secret-token" not in " ".join(cmd)
