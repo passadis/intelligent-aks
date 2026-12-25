@@ -136,12 +136,11 @@ class Collector:
                 snap.errors[name] = f"{type(exc).__name__}: {exc}"[:500]
         snap.duration = self.clock() - snap.started
         log.info(
-            "scan: %d findings, %d images, %d TLS endpoints, %d RBAC objects, %d secrets in %.0fs (errors: %s)",
+            "scan: %d findings, %d images, %d TLS endpoints, %d RBAC objects in %.0fs (errors: %s)",
             len(snap.findings),
             len(snap.images),
             len(snap.tls),
             snap.rbac_checked,
-            snap.secrets_checked,
             snap.duration,
             ", ".join(snap.errors) or "none",
         )
